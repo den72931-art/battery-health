@@ -66,12 +66,12 @@ class HistoryStore(context:Context):SQLiteOpenHelper(context,"voltpulse_history.
     .append(quote(if(c.isNull(5))null else c.getString(5))).append(',')
     .append(quote(if(c.isNull(6))null else c.getString(6))).append(',')
     .append(if(c.isNull(7))"" else c.getInt(7)).append(',')
-    .append(if(c.isNull(8))"" else if(c.getInt(8)==1)"screen_on" else "screen_off").append(",\n")
+    .append(if(c.isNull(8))"" else if(c.getInt(8)==1)"screen_on" else "screen_off").append(",").append(10.toChar())
   }
   readableDatabase.rawQuery("SELECT start_time,end_time,start_level,end_level,session_type FROM sessions ORDER BY start_time",null).use{c->
    while(c.moveToNext())b.append("session,").append(c.getLong(0)).append(',').append(c.getInt(2)).append(',')
     .append(if(c.isNull(3))"" else c.getInt(3)).append(",,,,,,,,")
-    .append(quote(c.getString(4))).append('\n')
+    .append(quote(c.getString(4))).append(10.toChar())
   }
   return b.toString()
  }
