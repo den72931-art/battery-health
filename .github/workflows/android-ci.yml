@@ -44,7 +44,7 @@ jobs:
           echo "VOLTPULSE_KEYSTORE_FILE=$KEYSTORE" >> "$GITHUB_ENV"
           echo "Stable signing key and alias validated."
       - name: Build debug APK
-        run: gradle --no-daemon assembleDebug
+        run: gradle --no-daemon testDebugUnitTest assembleDebug
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
