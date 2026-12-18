@@ -41,9 +41,12 @@ class MainActivity : Activity() {
                 if(!prefs.getBoolean("background_monitoring",false)) {
                     val now=System.currentTimeMillis()
                     if(now-lastSampleAt>=30_000L){store.addSample(s,now);lastSampleAt=now}
-                    val plugged=s.source!="Battery"
-                    if(plugged && s.level!=null) store.startSession(now,s.level)
-                    if(!plugged && lastSource!="Battery") store.finishSession(now,s.level)
+                    val mode=when {
+                        s.status=="Charging" && s.source!="Battery" -> "Charging"
+                        s.status=="Discharging" && s.source=="Battery" -> "Discharging"
+                        else -> null
+                    }
+                    store.syncSession(now,s.level,mode)
                     lastSource=s.source
                     prefs.edit().putString("last_source",lastSource).apply()
                     if(prefs.getBoolean("alerts_enabled",true)) checkAlerts(s)
