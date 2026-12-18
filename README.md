@@ -3,7 +3,7 @@ Native Kotlin Android battery diagnostics app (Android 8.0+).
 
 ## Implemented
 - Live battery level, status, source, voltage, temperature, chemistry, current and calculated power where exposed by hardware.
-- Honest health/capacity screen; unsupported capacity and cycle count are not fabricated.
+- Battery health diagnostics distinguish the Android health-state flag from a measured health percentage. Design capacity, BMS full-charge capacity and hardware cycle count are shown only when readable from device telemetry.\n- Full-charge capacity observation test estimates capacity only from real charge-counter samples over at least a 30-percentage-point discharge with at least six valid samples; it never substitutes a remaining-charge counter for full-charge capacity.
 - Local SQLite history, 24-hour chart, charging-session records and CSV export.
 - Configurable charge-target, low-battery and overheating notifications.
 - 5/15/30-minute screen-on battery observation test (not a synthetic CPU/GPU benchmark).
@@ -13,7 +13,7 @@ Native Kotlin Android battery diagnostics app (Android 8.0+).
 
 ## Installing app updates without uninstalling
 - The Android application ID is permanently `com.voltpulse.app`; do not change it for normal updates.
-- Every update must increase `versionCode` and keep the same signing key. The current app version is `0.4.1` (versionCode 5).
+- Every update must increase `versionCode` and keep the same signing key. The current app version is `0.5.0` (versionCode 6).
 - GitHub Actions uses a stable signing key when the four `VOLTPULSE_*` repository Actions secrets are configured. Without them, CI falls back to the runner's temporary debug key; that APK is not guaranteed to update an APK from another run.
 - Create one long-lived Android upload keystore and store its Base64 contents as `VOLTPULSE_KEYSTORE_BASE64`, plus `VOLTPULSE_KEYSTORE_PASSWORD`, `VOLTPULSE_KEY_ALIAS`, and `VOLTPULSE_KEY_PASSWORD` in GitHub repository Actions secrets. Never commit or share the keystore or passwords.
 - Keep the keystore backed up securely. Losing it prevents signing compatible updates to installations signed with that key.
@@ -27,5 +27,5 @@ The foreground service uses Android's `specialUse` foreground-service type for u
 ## Charging and drain estimates
 Charging speed and drain rate are calculated from recorded battery percentage changes over a recent window. Estimates require at least five minutes and a measurable percentage change; otherwise the app displays that more data is needed. These are rough trend estimates, not charger wattage or guaranteed remaining time. Screen brightness, network, workload, temperature, and battery-gauge rounding can change the result.
 
-## Measurement limitations
+## Battery capacity measurement\n- Start **Tests → Full-charge capacity measurement**, unplug the phone and use it normally while it discharges. Do not intentionally overheat or force a deep discharge.\n- Keep background monitoring enabled while the phone is locked, or keep VoltPulse open so samples continue.\n- The estimate requires readable charge-counter data, at least six valid discharging samples, and at least a 30 percentage-point state-of-charge span. If requirements are not met, the app reports insufficient data.\n- A test estimate is labelled as an estimate and is not a BMS reading. Capacity health percentage is shown only when design capacity and full-charge capacity are both available. No Good/Excellent badge is inferred from Android health state.\n\n## Measurement limitations
 Android and device vendors do not expose every battery metric consistently. Unsupported design capacity, full-charge capacity, cycle count, and other unavailable values are shown as unavailable rather than estimated or fabricated. Background operation must be tested on each device, including screen-off and battery-optimization behavior.
