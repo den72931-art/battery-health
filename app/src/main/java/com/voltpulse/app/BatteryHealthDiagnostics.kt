@@ -69,7 +69,7 @@ object BatteryHealthDiagnostics {
         val high = valid.last()
         val span = high.level - low.level
         if (span < 30) return null
-        if (valid.last().time - valid.first().time < 30L * 60L * 1000L) return null
+        if ((valid.maxOf { it.time } - valid.minOf { it.time }) < 30L * 60L * 1000L) return null
 
         // Fit charge-counter (uAh) against state-of-charge (%) to reduce single-sample noise.
         val meanX = valid.map { it.level.toDouble() }.average()
