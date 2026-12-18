@@ -29,6 +29,13 @@ class HistoryStore(context:Context):SQLiteOpenHelper(context,"voltpulse_history.
   if(!active)writableDatabase.execSQL("INSERT INTO sessions(start_time,start_level) VALUES(?,?)",arrayOf(time,level))
  }
  @Synchronized fun finishSession(time:Long,level:Int?){writableDatabase.execSQL("UPDATE sessions SET end_time=?,end_level=? WHERE id=(SELECT id FROM sessions WHERE end_time IS NULL ORDER BY id DESC LIMIT 1)",arrayOf(time,level))}
+ fun samplesSince(startTime:Long):List<CapacitySample>{
+  val out=mutableListOf<CapacitySample>()
+  readableDatabase.rawQuery("SELECT time,level,charge_counter,status,source FROM samples WHERE time>=? ORDER BY time",arrayOf(startTime.toString())).use{c->
+   while(c.moveToNext())out+=CapacitySample(c.getLong(0),c.getInt(1),if(c.isNull(2))null else c.getInt(2),if(c.isNull(3))null else c.getString(3),if(c.isNull(4))null else c.getString(4))
+  }
+  return out
+ }
  fun sessions():List<ChargeSession>{
   val out=mutableListOf<ChargeSession>()
   readableDatabase.rawQuery("SELECT start_time,end_time,start_level,end_level FROM sessions ORDER BY start_time DESC LIMIT 100",null).use{c->while(c.moveToNext())out+=ChargeSession(c.getLong(0),if(c.isNull(1))null else c.getLong(1),c.getInt(2),if(c.isNull(3))null else c.getInt(3))}
