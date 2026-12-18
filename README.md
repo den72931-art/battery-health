@@ -1,5 +1,5 @@
 # VoltPulse
-Native Kotlin Android battery diagnostics app.
+Native Kotlin Android battery diagnostics app (Android 8.0+).
 
 ## Implemented
 - Live battery level, status, source, voltage, temperature, chemistry, current and calculated power where exposed by hardware.
@@ -7,6 +7,13 @@ Native Kotlin Android battery diagnostics app.
 - Local SQLite history, 24-hour chart, charging-session records and CSV export.
 - Configurable charge-target, low-battery and overheating notifications.
 - 5/15/30-minute screen-on battery observation test (not a synthetic CPU/GPU benchmark).
+- Optional foreground-service background monitoring with an ongoing notification and 30-second sampling.
 - Local preferences and device-only storage.
 
-History is sampled while the app is open. Background collection and persistent alerts need a later foreground-service phase and must respect Android background restrictions.
+## Background monitoring
+Enable **Settings → Background monitoring** to keep sampling after leaving the app. Android displays an ongoing notification while the service is active. The service can still be stopped by system or manufacturer battery-management policies; continuous operation is not guaranteed on every device. Disable the setting to stop it.
+
+The foreground service uses Android's `specialUse` foreground-service type for user-enabled battery diagnostics. Distribution through Google Play may require the applicable foreground-service declaration and review.
+
+## Measurement limitations
+Android and device vendors do not expose every battery metric consistently. Unsupported design capacity, full-charge capacity, cycle count, and other unavailable values are shown as unavailable rather than estimated or fabricated. Background operation must be tested on each device, including screen-off and battery-optimization behavior.
