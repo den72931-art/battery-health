@@ -25,12 +25,12 @@ class BatteryMonitorService : Service() {
             val snapshot = BatterySnapshot.read(this@BatteryMonitorService)
             val now = System.currentTimeMillis()
             store.addSample(snapshot, now)
-            val plugged = snapshot.source != "Battery"
-            if (plugged && snapshot.level != null) {
-                store.startSession(now, snapshot.level)
-            } else if (!plugged && lastSource != "Battery") {
-                store.finishSession(now, snapshot.level)
+            val mode = when {
+                snapshot.status == "Charging" && snapshot.source != "Battery" -> "Charging"
+                snapshot.status == "Discharging" && snapshot.source == "Battery" -> "Discharging"
+                else -> null
             }
+            store.syncSession(now, snapshot.level, mode)
             lastSource = snapshot.source
             prefs.edit().putString("last_source", lastSource).apply()
             if (prefs.getBoolean("alerts_enabled", true)) checkAlerts(snapshot)
