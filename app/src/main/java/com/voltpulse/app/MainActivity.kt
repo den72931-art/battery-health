@@ -171,13 +171,25 @@ class MainActivity : Activity() {
         return if(hours>0) "${hours}h ${remainder}m" else "${remainder}m"
     }
     private fun health(s:BatterySnapshot) {
-        content.addView(title("Battery health & capacity"))
-        content.addView(metric("Android health flag",s.health,"Hardware-reported condition"),margin())
-        content.addView(metric("Charge counter",s.chargeCounterUah?.let{"%.0f mAh".format(it/1000.0)} ?: "Unavailable","Instantaneous counter"),margin())
-        content.addView(metric("Design capacity","Unavailable","Not consistently exposed by Android APIs"),margin())
-        content.addView(metric("Full-charge capacity","Unavailable","Needs device-specific telemetry"),margin())
-        content.addView(metric("Cycle count","Unavailable","Not consistently exposed across devices"),margin())
-        content.addView(txt("No fabricated health score: a reliable percentage needs design and full-charge capacity.",12f,0xFF94A3B8.toInt()))
+        content.addView(title("Battery health & measured capacity"))
+        val hardware=BatteryHealthDiagnostics.readHardwareMetrics()
+        val testStart=prefs.getLong("capacity_test_start",0L)
+        val testEnd=prefs.getLong("capacity_test_end",0L)
+        val estimate=if(testStart>0L && testEnd>testStart) BatteryHealthDiagnostics.estimateFullChargeCapacity(store.samplesSince(testStart)) else null
+        val fullCapacity=hardware.fullChargeCapacityUah ?: estimate?.fullChargeCapacityUah
+        val fullSource=when {
+            hardware.fullChargeCapacityUah!=null -> "Actual BMS/kernel reading"
+            estimate!=null -> "VoltPulse discharge-test estimate • ${estimate.socSpanPercent}% SOC span, ${estimate.sampleCount} samples"
+            else -> "Unavailable — needs BMS data or a completed capacity test"
+        }
+        val healthPercent=BatteryHealthDiagnostics.healthPercent(hardware.designCapacityUah,fullCapacity)
+        content.addView(metric("System health flag",s.health,"Android condition flag only; not a battery-health percentage"),margin())
+        content.addView(metric("Design capacity",hardware.designCapacityUah?.let{"%.0f mAh".format(it/1000.0)} ?: "Unavailable","Only from readable device BMS/kernel data"),margin())
+        content.addView(metric("Full-charge capacity",fullCapacity?.let{"%.0f mAh".format(it/1000.0)} ?: "Unavailable",fullSource),margin())
+        content.addView(metric("Capacity health",healthPercent?.let{"$it%"} ?: "Not measured","Shown only when design capacity and full-charge capacity are both available"),margin())
+        content.addView(metric("Hardware cycle count",hardware.cycleCount?.toString() ?: "Unavailable","Lifetime value only when exposed by device hardware"),margin())
+        content.addView(txt("No green Good/Excellent rating is generated from Android's health flag. A test estimate is not a hardware reading and can vary with gauge accuracy, temperature and device load.",11f,0xFF94A3B8.toInt()))
+        if(hardware.readableNodes.isNotEmpty()) content.addView(txt("Readable battery data nodes: "+hardware.readableNodes.size,10f,0xFF64748B.toInt()))
     }
     private fun history() {
         content.addView(title("Battery history • 24 hours"))
@@ -203,8 +215,8 @@ class MainActivity : Activity() {
         content.addView(choices,margin());content.addView(metric("Duration","$testMinutes minutes","Screen-on observation"),margin())
         if(testing){
             val sec=((testEnd-System.currentTimeMillis())/1000).coerceAtLeast(0)
-            content.addView(metric("Test running",(sec/60).toString()+"m "+(sec%60)+"s remaining","Started "+DateFormat.getTimeInstance().format(Date(testStart))),margin())
-            content.addView(action("Stop test"){stopTest();render(BatterySnapshot.read(this))})
+            content.addView(metric("Observation running",(sec/60).toString()+"m "+(sec%60)+"s remaining","Started "+DateFormat.getTimeInstance().format(Date(testStart))),margin())
+            content.addView(action("Stop observation test"){stopTest();render(BatterySnapshot.read(this))})
         }else content.addView(action("Start observation test"){
             val now=BatterySnapshot.read(this);testStart=System.currentTimeMillis();testEnd=testStart+testMinutes*60000L
             testStartLevel=now.level;testing=true;render(now)
@@ -213,8 +225,38 @@ class MainActivity : Activity() {
         if(!testing && testStart>0L){
             val end=s.level
             val drain=if(testStartLevel!=null && end!=null)(testStartLevel!!-end).toString()+" percentage points" else "Unavailable"
-            content.addView(metric("Last test result",drain,"Observation complete or stopped"),margin())
+            content.addView(metric("Last observation result",drain,"Observation complete or stopped"),margin())
         }
+
+        content.addView(title("Full-charge capacity measurement"))
+        val capacityStart=prefs.getLong("capacity_test_start",0L)
+        val capacityActive=prefs.getBoolean("capacity_test_active",false)
+        val hardware=BatteryHealthDiagnostics.readHardwareMetrics()
+        if(capacityActive){
+            val elapsed=((System.currentTimeMillis()-capacityStart)/60000L).coerceAtLeast(0)
+            content.addView(metric("Capacity test","Running • $elapsed minutes","Unplug charger and use the phone normally while battery discharges"),margin())
+            content.addView(action("Finish capacity test"){
+                prefs.edit().putBoolean("capacity_test_active",false).putLong("capacity_test_end",System.currentTimeMillis()).apply()
+                render(BatterySnapshot.read(this))
+            })
+        }else{
+            content.addView(action("Start capacity measurement"){
+                prefs.edit().putLong("capacity_test_start",System.currentTimeMillis()).putLong("capacity_test_end",0L).putBoolean("capacity_test_active",true).apply()
+                Toast.makeText(this,"Capacity test started. Unplug charger and use phone normally.",Toast.LENGTH_LONG).show()
+                render(BatterySnapshot.read(this))
+            })
+        }
+        val savedStart=prefs.getLong("capacity_test_start",0L)
+        val savedEnd=prefs.getLong("capacity_test_end",0L)
+        if(savedStart>0L && savedEnd>savedStart && !capacityActive){
+            val result=BatteryHealthDiagnostics.estimateFullChargeCapacity(store.samplesSince(savedStart))
+            content.addView(metric("Measured full-charge capacity",result?.let{"%.0f mAh".format(it.fullChargeCapacityUah/1000.0)} ?: "Insufficient reliable data",
+                result?.let{"Estimate from ${it.sampleCount} samples across ${it.socSpanPercent}% battery range"} ?: "Needs charge-counter access, at least 6 valid samples and 30 percentage-point discharge"),margin())
+        }else{
+            content.addView(metric("Capacity test requirements","30%+ discharge • 6+ samples","Charge-counter readings must be available while unplugged and discharging"),margin())
+        }
+        content.addView(metric("Device BMS full-charge capacity",hardware.fullChargeCapacityUah?.let{"%.0f mAh".format(it/1000.0)} ?: "Unavailable","Direct hardware value, if Android permits access"),margin())
+        content.addView(txt("For reliable sampling, keep Background monitoring enabled if the phone will be locked. Otherwise keep VoltPulse open. Do not deliberately overheat or fully drain the battery.",10f,0xFF94A3B8.toInt()))
     }
     private fun stopTest(){testing=false;prefs.edit().putLong("last_test_start",testStart).putInt("last_test_start_level",testStartLevel ?: -1).putLong("last_test_end",System.currentTimeMillis()).apply()}
     private fun settings() {
