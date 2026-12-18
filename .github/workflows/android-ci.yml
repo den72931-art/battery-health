@@ -32,13 +32,17 @@ jobs:
           VOLTPULSE_KEY_ALIAS: ${{ secrets.VOLTPULSE_KEY_ALIAS }}
           VOLTPULSE_KEY_PASSWORD: ${{ secrets.VOLTPULSE_KEY_PASSWORD }}
         run: |
-          if [ -n "$VOLTPULSE_KEYSTORE_BASE64" ] && [ -n "$VOLTPULSE_KEYSTORE_PASSWORD" ] && [ -n "$VOLTPULSE_KEY_ALIAS" ] && [ -n "$VOLTPULSE_KEY_PASSWORD" ]; then
-            echo "$VOLTPULSE_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/voltpulse-update.jks"
-            echo "VOLTPULSE_KEYSTORE_FILE=$RUNNER_TEMP/voltpulse-update.jks" >> "$GITHUB_ENV"
-            echo "Stable signing key configured; APK updates will retain signing identity."
-          else
-            echo "::warning::Stable signing secrets are missing. This APK uses a temporary runner debug key and is NOT guaranteed to install over an earlier APK."
+          set -euo pipefail
+          if [ -z "$VOLTPULSE_KEYSTORE_BASE64" ] || [ -z "$VOLTPULSE_KEYSTORE_PASSWORD" ] || [ -z "$VOLTPULSE_KEY_ALIAS" ] || [ -z "$VOLTPULSE_KEY_PASSWORD" ]; then
+            echo "::error::Stable signing secrets are required. Refusing to create an APK with a temporary signing key."
+            exit 1
           fi
+          KEYSTORE="$RUNNER_TEMP/voltpulse-update.jks"
+          echo "$VOLTPULSE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          test -s "$KEYSTORE"
+          keytool -list -keystore "$KEYSTORE" -storepass "$VOLTPULSE_KEYSTORE_PASSWORD" -alias "$VOLTPULSE_KEY_ALIAS" >/dev/null
+          echo "VOLTPULSE_KEYSTORE_FILE=$KEYSTORE" >> "$GITHUB_ENV"
+          echo "Stable signing key and alias validated."
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
       - name: Upload debug APK
