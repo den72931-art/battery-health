@@ -44,6 +44,26 @@ class BatteryHealthDiagnosticsTest {
         assertNull(BatteryHealthDiagnostics.estimateFullChargeCapacity(invalid))
     }
 
+    @Test fun capacityEstimateUsesOnlySamplesInsideCompletedTestWindow() {
+        val inside = samples().map { it.copy(time = it.time + 5_000_000L) }
+        val outside = listOf(
+            CapacitySample(1L, 10, 100_000, "Discharging", "Battery"),
+            CapacitySample(20_000_000L, 95, 8_000_000, "Discharging", "Battery")
+        )
+        val result = BatteryHealthDiagnostics.estimateFullChargeCapacity(
+            outside + inside,
+            inside.first().time,
+            inside.last().time
+        )
+        assertEquals(4_000_000L, result?.fullChargeCapacityUah)
+        assertEquals(7, result?.sampleCount)
+    }
+
+    @Test fun rejectsInvalidCapacityTestWindow() {
+        assertNull(BatteryHealthDiagnostics.estimateFullChargeCapacity(samples(), 100L, 100L))
+        assertNull(BatteryHealthDiagnostics.estimateFullChargeCapacity(samples(), 200L, 100L))
+    }
+
     @Test fun healthPercentRequiresBothCapacities() {
         assertNull(BatteryHealthDiagnostics.healthPercent(null, 4_000_000L))
         assertNull(BatteryHealthDiagnostics.healthPercent(4_000_000L, null))
