@@ -5,11 +5,13 @@ Native Kotlin Android battery diagnostics app (Android 8.0+).
 - Live battery level, status, source, voltage, temperature, chemistry, current and calculated power where exposed by hardware.
 - Battery health diagnostics distinguish the Android health-state flag from a measured health percentage. Design capacity, BMS full-charge capacity and hardware cycle count are shown only when readable from device telemetry.
 - Full-charge capacity observation test estimates capacity only from real charge-counter samples over at least a 30-percentage-point discharge with at least six valid samples; it never substitutes a remaining-charge counter for full-charge capacity.
-- Local SQLite history, 24-hour chart, charging and discharging session durations, measured percentage-per-hour and charge-counter mAh-per-hour rates, temperature summaries and CSV export.\n- Screen-on versus screen-off discharge-rate comparison, based on recorded screen state and real discharging samples.
+- Local SQLite history, 24-hour chart, charging and discharging session durations, measured percentage-per-hour and charge-counter mAh-per-hour rates, temperature summaries and CSV export.
+- Screen-on versus screen-off discharge-rate comparison, based on recorded screen state and real discharging samples.
 - Configurable charge-target, low-battery and overheating notifications.
 - 5/15/30-minute screen-on battery observation test (not a synthetic CPU/GPU benchmark).
 - Optional foreground-service background monitoring with an ongoing notification and 30-second sampling.
-- Trend-based charging speed, configurable charge-target ETA, discharge rate, and estimated remaining time when enough recent samples exist. Session averages are calculated from recorded sample windows; mAh/hour is omitted when charge-counter readings are missing or inconsistent.\n- Charging/discharging session rates require at least five minutes of usable samples, a measurable level change, and no large sampling gap. Screen-on/off comparisons require at least ten minutes of valid samples per state. Missing data is labelled insufficient rather than guessed.
+- Trend-based charging speed, configurable charge-target ETA, discharge rate, and estimated remaining time when enough recent samples exist. Session averages are calculated from recorded sample windows; mAh/hour is omitted when charge-counter readings are missing or inconsistent.
+- Charging/discharging session rates require at least five minutes of usable samples, a measurable level change, and no large sampling gap. Screen-on/off comparisons require at least ten minutes of valid samples per state. Missing data is labelled insufficient rather than guessed.
 - Local preferences and device-only storage.
 
 ## Installing app updates without uninstalling
