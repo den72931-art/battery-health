@@ -134,6 +134,41 @@ class MainActivity : Activity() {
         content.addView(metric("Technology",s.technology ?: "Unavailable","Device-reported chemistry"),margin())
         content.addView(metric("Health state",s.health,"Android health flag, not a health percentage"),margin())
         content.addView(metric("Charge counter",s.chargeCounterUah?.let{"%.0f mAh".format(it/1000.0)} ?: "Unavailable","Not full-charge capacity"),margin())
+        val trend=recentRate(s)
+        if(s.status=="Charging"){
+            val target=prefs.getInt("charge_target",80)
+            val eta=trend?.let{rate->if(rate>0.05 && s.level!=null) formatDuration((((target-s.level!!).coerceAtLeast(0))/rate*3600000.0).toLong()) else "Insufficient data"} ?: "Collecting data"
+            content.addView(metric("Estimated time to $target%",eta,"Trend-based estimate; requires at least 5 minutes of stable charging"),margin())
+            content.addView(metric("Charging speed",trend?.let{"%.1f%% per hour".format(it)} ?: "Insufficient data","Based on recent battery-level change; not charger wattage"),margin())
+        }else if(s.status=="Discharging"){
+            content.addView(metric("Drain rate",trend?.let{"%.1f%% per hour".format(-it)} ?: "Insufficient data","Based on recent battery-level change"),margin())
+            val remaining=trend?.let{rate->if(rate < -0.05 && s.level!=null) formatDuration((s.level!! / -rate * 3600000.0).toLong()) else "Insufficient data"} ?: "Collecting data"
+            content.addView(metric("Estimated time remaining",remaining,"Trend-based estimate; varies with usage and signal"),margin())
+        }else{
+            content.addView(metric("Charge / drain estimate","Unavailable","Connect or disconnect power to begin a trend"),margin())
+        }
+    }
+    private fun recentRate(snapshot:BatterySnapshot):Double?{
+        val expectedSource=if(snapshot.status=="Charging") snapshot.source else "Battery"
+        val points=store.samples(1).filter{it.source==expectedSource && it.status==snapshot.status && it.level>=0}
+        if(points.size<2)return null
+        val newest=points.last()
+        val cutoff=newest.time-45L*60_000L
+        val recent=points.filter{it.time>=cutoff}
+        if(recent.size<2)return null
+        val first=recent.first()
+        val hours=(newest.time-first.time)/3_600_000.0
+        if(hours < 5.0/60.0)return null
+        val delta=(newest.level-first.level).toDouble()
+        if(kotlin.math.abs(delta)<1.0)return null
+        return delta/hours
+    }
+    private fun formatDuration(ms:Long):String{
+        if(ms<=0L)return "Reached"
+        val minutes=(ms/60_000L).coerceAtMost(9999L)
+        val hours=minutes/60L
+        val remainder=minutes%60L
+        return if(hours>0) "${hours}h ${remainder}m" else "${remainder}m"
     }
     private fun health(s:BatterySnapshot) {
         content.addView(title("Battery health & capacity"))
