@@ -132,7 +132,7 @@ class MainActivity : Activity() {
         b.addView(metric("Power",s.powerW?.let{"%.2f W".format(it)} ?: "Unavailable","Calculated current × voltage"))
         grid.addView(a);grid.addView(b);content.addView(grid,margin())
         content.addView(metric("Technology",s.technology ?: "Unavailable","Device-reported chemistry"),margin())
-        content.addView(metric("Health state",s.health,"Android health flag, not a health percentage"),margin())
+        content.addView(metric("Android health flag",s.health,"System-reported condition only; not a measured health score"),margin())
         content.addView(metric("Charge counter",s.chargeCounterUah?.let{"%.0f mAh".format(it/1000.0)} ?: "Unavailable","Not full-charge capacity"),margin())
         val trend=recentRate(s)
         if(s.status=="Charging"){
