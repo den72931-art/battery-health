@@ -3,7 +3,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-data class HistoryPoint(val time:Long,val level:Int,val temperatureC:Double?,val voltageMv:Int?)
+data class HistoryPoint(val time:Long,val level:Int,val temperatureC:Double?,val voltageMv:Int?,val status:String?,val source:String?)
 data class ChargeSession(val start:Long,val end:Long?,val startLevel:Int,val endLevel:Int?)
 class HistoryStore(context:Context):SQLiteOpenHelper(context,"voltpulse_history.db",null,1){
  override fun onCreate(db:SQLiteDatabase){
@@ -19,7 +19,7 @@ class HistoryStore(context:Context):SQLiteOpenHelper(context,"voltpulse_history.
  }
  fun samples(hours:Int=24):List<HistoryPoint>{
   val out=mutableListOf<HistoryPoint>();val cutoff=System.currentTimeMillis()-hours.toLong()*3600000
-  readableDatabase.rawQuery("SELECT time,level,temp,voltage FROM samples WHERE time>=? ORDER BY time",arrayOf(cutoff.toString())).use{c->while(c.moveToNext())out+=HistoryPoint(c.getLong(0),c.getInt(1),if(c.isNull(2))null else c.getDouble(2),if(c.isNull(3))null else c.getInt(3))}
+  readableDatabase.rawQuery("SELECT time,level,temp,voltage,status,source FROM samples WHERE time>=? ORDER BY time",arrayOf(cutoff.toString())).use{c->while(c.moveToNext())out+=HistoryPoint(c.getLong(0),c.getInt(1),if(c.isNull(2))null else c.getDouble(2),if(c.isNull(3))null else c.getInt(3),if(c.isNull(4))null else c.getString(4),if(c.isNull(5))null else c.getString(5))}
   return out
  }
  @Synchronized fun startSession(time:Long,level:Int){
