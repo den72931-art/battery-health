@@ -21,7 +21,8 @@ android {
   versionCode=6
   versionName="0.5.0"
  }
- buildFeatures { buildConfig=true }\n testOptions { unitTests.isIncludeAndroidResources = false }
+ buildFeatures { buildConfig=true }
+ testOptions { unitTests.isIncludeAndroidResources = false }
  signingConfigs {
   if (hasStableSigning) {
    create("stable") {
@@ -43,4 +44,5 @@ android {
  }
  compileOptions { sourceCompatibility=JavaVersion.VERSION_17; targetCompatibility=JavaVersion.VERSION_17 }
  kotlinOptions { jvmTarget="17" }
+ dependencies { testImplementation("junit:junit:4.13.2") }
 }
