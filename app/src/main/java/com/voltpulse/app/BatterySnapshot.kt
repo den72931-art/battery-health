@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
+import android.os.PowerManager
 
 data class BatterySnapshot(
     val level: Int?,
@@ -14,7 +15,8 @@ data class BatterySnapshot(
     val technology: String?,
     val currentNowUa: Int?,
     val chargeCounterUah: Int?,
-    val health: String
+    val health: String,
+    val screenInteractive: Boolean
 ) {
     val temperatureC: Double?
         get() = temperatureTenthsC?.let { it / 10.0 }
@@ -32,9 +34,10 @@ data class BatterySnapshot(
     companion object {
         fun read(context: Context): BatterySnapshot {
             val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-                ?: return BatterySnapshot(null, "Unavailable", "Unavailable", null, null, null, null, null, "Unavailable")
+                ?: return BatterySnapshot(null, "Unavailable", "Unavailable", null, null, null, null, null, "Unavailable", false)
 
             val manager = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+            val screenInteractive = (context.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
             fun property(id: Int): Int? {
                 val value = manager.getIntProperty(id)
                 return value.takeUnless { it == Int.MIN_VALUE }
@@ -76,7 +79,8 @@ data class BatterySnapshot(
                 technology = intent.getStringExtra(BatteryManager.EXTRA_TECHNOLOGY)?.takeIf { it.isNotBlank() },
                 currentNowUa = property(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW),
                 chargeCounterUah = property(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER),
-                health = health
+                health = health,
+                screenInteractive = screenInteractive
             )
         }
     }
