@@ -227,7 +227,7 @@ class MainActivity : Activity() {
         threshold("Low battery alert at","low_target",20,5,40,"%")
         threshold("Temperature alert at","heat_target",45,38,60,"°C")
         content.addView(txt("Background monitoring uses an ongoing notification and samples every 30 seconds. Android or the device manufacturer may still restrict background execution.",10f,0xFF94A3B8.toInt()))
-        content.addView(title("About"));content.addView(metric("Version","0.3.0","Native Kotlin • Android 8.0+"),margin())
+        content.addView(title("About"));content.addView(metric("Version",BuildConfig.VERSION_NAME,"Native Kotlin • Android 8.0+"),margin())
         content.addView(metric("Privacy","Local storage only","No account or cloud upload"),margin())
     }
     private fun backgroundMonitoringToggle(){
