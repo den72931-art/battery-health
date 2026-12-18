@@ -100,6 +100,11 @@ object BatteryHealthDiagnostics {
         return CapacityEstimate(capacity.toLong(), span, valid.size)
     }
 
+    fun estimateFullChargeCapacity(samples: List<CapacitySample>, startTime: Long, endTime: Long): CapacityEstimate? {
+        if (startTime <= 0L || endTime <= startTime) return null
+        return estimateFullChargeCapacity(samples.filter { it.time in startTime..endTime })
+    }
+
     fun healthPercent(designCapacityUah: Long?, fullChargeCapacityUah: Long?): Int? {
         if (designCapacityUah == null || fullChargeCapacityUah == null) return null
         if (designCapacityUah <= 0L || fullChargeCapacityUah <= 0L) return null
