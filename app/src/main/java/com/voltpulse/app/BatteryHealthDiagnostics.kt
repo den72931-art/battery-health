@@ -43,7 +43,7 @@ object BatteryHealthDiagnostics {
                 if (found.containsKey(name)) return@forEach
                 val node = File(dir, name)
                 val value = runCatching { node.readText().trim().toLong() }.getOrNull()
-                if (value != null && value > 0L) {
+                if (value != null && (value > 0L || (name == "cycle_count" && value >= 0L))) {
                     found[name] = value
                     readable += node.absolutePath
                 }
