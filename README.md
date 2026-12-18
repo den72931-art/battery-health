@@ -31,7 +31,7 @@ Charging speed and drain rate are calculated from recorded battery percentage ch
 ## Battery capacity measurement
 - Start **Tests → Full-charge capacity measurement**, unplug the phone and use it normally while it discharges. Do not intentionally overheat or force a deep discharge.
 - Keep background monitoring enabled while the phone is locked, or keep VoltPulse open so samples continue.
-- The estimate requires readable charge-counter data, at least six valid discharging samples, and at least a 30 percentage-point state-of-charge span. If requirements are not met, the app reports insufficient data.
+- The estimate requires readable charge-counter data, at least six valid discharging samples, and at least a 30 percentage-point state-of-charge span and a 30-minute observation window. If requirements are not met, the app reports insufficient data.
 - A test estimate is labelled as an estimate and is not a BMS reading. Capacity health percentage is shown only when design capacity and full-charge capacity are both available. No Good/Excellent badge is inferred from Android health state.
 
 ## Measurement limitations
