@@ -11,6 +11,14 @@ Native Kotlin Android battery diagnostics app (Android 8.0+).
 - Trend-based charging speed, configurable charge-target ETA, discharge rate, and estimated remaining time when enough recent samples exist.
 - Local preferences and device-only storage.
 
+## Installing app updates without uninstalling
+- The Android application ID is permanently `com.voltpulse.app`; do not change it for normal updates.
+- Every update must increase `versionCode` and keep the same signing key. The current app version is `0.4.1` (versionCode 5).
+- GitHub Actions uses a stable signing key when the four `VOLTPULSE_*` repository Actions secrets are configured. Without them, CI falls back to the runner's temporary debug key; that APK is not guaranteed to update an APK from another run.
+- Create one long-lived Android upload keystore and store its Base64 contents as `VOLTPULSE_KEYSTORE_BASE64`, plus `VOLTPULSE_KEYSTORE_PASSWORD`, `VOLTPULSE_KEY_ALIAS`, and `VOLTPULSE_KEY_PASSWORD` in GitHub repository Actions secrets. Never commit or share the keystore or passwords.
+- Keep the keystore backed up securely. Losing it prevents signing compatible updates to installations signed with that key.
+- Android installs a compatible signed APK over the existing app. The app's SQLite database and preferences remain in place during a normal package update; do not uninstall to update.
+
 ## Background monitoring
 Enable **Settings → Background monitoring** to keep sampling after leaving the app. Android displays an ongoing notification while the service is active. The service can still be stopped by system or manufacturer battery-management policies; continuous operation is not guaranteed on every device. Disable the setting to stop it.
 
