@@ -25,6 +25,20 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+      - name: Configure stable update signing
+        env:
+          VOLTPULSE_KEYSTORE_BASE64: ${{ secrets.VOLTPULSE_KEYSTORE_BASE64 }}
+          VOLTPULSE_KEYSTORE_PASSWORD: ${{ secrets.VOLTPULSE_KEYSTORE_PASSWORD }}
+          VOLTPULSE_KEY_ALIAS: ${{ secrets.VOLTPULSE_KEY_ALIAS }}
+          VOLTPULSE_KEY_PASSWORD: ${{ secrets.VOLTPULSE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$VOLTPULSE_KEYSTORE_BASE64" ] && [ -n "$VOLTPULSE_KEYSTORE_PASSWORD" ] && [ -n "$VOLTPULSE_KEY_ALIAS" ] && [ -n "$VOLTPULSE_KEY_PASSWORD" ]; then
+            echo "$VOLTPULSE_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/voltpulse-update.jks"
+            echo "VOLTPULSE_KEYSTORE_FILE=$RUNNER_TEMP/voltpulse-update.jks" >> "$GITHUB_ENV"
+            echo "Stable signing key configured; APK updates will retain signing identity."
+          else
+            echo "::warning::Stable signing secrets are missing. This APK uses a temporary runner debug key and is NOT guaranteed to install over an earlier APK."
+          fi
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
       - name: Upload debug APK
