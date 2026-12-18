@@ -38,14 +38,16 @@ class MainActivity : Activity() {
         override fun run() {
             if(!isFinishing) {
                 val s=BatterySnapshot.read(this@MainActivity)
-                val now=System.currentTimeMillis()
-                if(now-lastSampleAt>=30_000L){store.addSample(s,now);lastSampleAt=now}
-                val plugged=s.source!="Battery"
-                if(plugged && s.level!=null) store.startSession(System.currentTimeMillis(),s.level)
-                if(!plugged && lastSource!="Battery") store.finishSession(System.currentTimeMillis(),s.level)
-                lastSource=s.source
-                prefs.edit().putString("last_source",lastSource).apply()
-                if(prefs.getBoolean("alerts_enabled",true)) checkAlerts(s)
+                if(!prefs.getBoolean("background_monitoring",false)) {
+                    val now=System.currentTimeMillis()
+                    if(now-lastSampleAt>=30_000L){store.addSample(s,now);lastSampleAt=now}
+                    val plugged=s.source!="Battery"
+                    if(plugged && s.level!=null) store.startSession(now,s.level)
+                    if(!plugged && lastSource!="Battery") store.finishSession(now,s.level)
+                    lastSource=s.source
+                    prefs.edit().putString("last_source",lastSource).apply()
+                    if(prefs.getBoolean("alerts_enabled",true)) checkAlerts(s)
+                }
                 if(testing && System.currentTimeMillis()>=testEnd) stopTest()
                 render(s)
                 handler.postDelayed(this,5000)
@@ -182,14 +184,41 @@ class MainActivity : Activity() {
     private fun stopTest(){testing=false;prefs.edit().putLong("last_test_start",testStart).putInt("last_test_start_level",testStartLevel ?: -1).putLong("last_test_end",System.currentTimeMillis()).apply()}
     private fun settings() {
         content.addView(title("Alerts & preferences"))
-        toggle("Enable notifications","alerts_enabled",true);toggle("Charge target alert","charge_alarm",true)
+        toggle("Enable notifications","alerts_enabled",true)
+        backgroundMonitoringToggle()
+        toggle("Charge target alert","charge_alarm",true)
         toggle("Low battery alert","low_alarm",true);toggle("Overheating alert","heat_alarm",true)
         threshold("Charge alert at","charge_target",80,50,100,"%")
         threshold("Low battery alert at","low_target",20,5,40,"%")
         threshold("Temperature alert at","heat_target",45,38,60,"°C")
-        content.addView(txt("Alerts are evaluated while VoltPulse is running. Android may restrict background execution.",10f,0xFF94A3B8.toInt()))
+        content.addView(txt("Background monitoring uses an ongoing notification and samples every 30 seconds. Android or the device manufacturer may still restrict background execution.",10f,0xFF94A3B8.toInt()))
         content.addView(title("About"));content.addView(metric("Version","0.2.0","Native Kotlin • Android 8.0+"),margin())
         content.addView(metric("Privacy","Local storage only","No account or cloud upload"),margin())
+    }
+    private fun backgroundMonitoringToggle(){
+        val row=card().apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
+        row.addView(txt("Background monitoring",14f,0xFFFFFFFF.toInt()),LinearLayout.LayoutParams(0,-2,1f))
+        row.addView(Switch(this).apply{
+            isChecked=prefs.getBoolean("background_monitoring",false)
+            setOnCheckedChangeListener{_,enabled->
+                prefs.edit().putBoolean("background_monitoring",enabled).apply()
+                val service=Intent(this@MainActivity,BatteryMonitorService::class.java)
+                if(enabled){
+                    try{
+                        if(Build.VERSION.SDK_INT>=26)startForegroundService(service) else startService(service)
+                        Toast.makeText(this@MainActivity,"Background monitoring enabled",Toast.LENGTH_SHORT).show()
+                    }catch(e:Exception){
+                        prefs.edit().putBoolean("background_monitoring",false).apply()
+                        isChecked=false
+                        Toast.makeText(this@MainActivity,"Could not start monitoring: "+(e.message ?: "service error"),Toast.LENGTH_LONG).show()
+                    }
+                }else{
+                    stopService(service)
+                    Toast.makeText(this@MainActivity,"Background monitoring stopped",Toast.LENGTH_SHORT).show()
+                }
+            }
+        })
+        content.addView(row,margin())
     }
     private fun toggle(label:String,key:String,default:Boolean){
         val row=card().apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
