@@ -172,7 +172,7 @@ class MainActivity : Activity() {
     }
     private fun health(s:BatterySnapshot) {
         content.addView(title("Battery health & measured capacity"))
-        val hardware=BatteryHealthDiagnostics.readHardwareMetrics()
+        val hardware=BatteryHealthDiagnostics.readHardwareMetrics(this)
         val testStart=prefs.getLong("capacity_test_start",0L)
         val testEnd=prefs.getLong("capacity_test_end",0L)
         val estimate=if(testStart>0L && testEnd>testStart) BatteryHealthDiagnostics.estimateFullChargeCapacity(store.samplesSince(testStart)) else null
