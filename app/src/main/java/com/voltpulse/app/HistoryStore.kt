@@ -11,7 +11,9 @@ class HistoryStore(context:Context):SQLiteOpenHelper(context,"voltpulse_history.
   db.execSQL("CREATE INDEX samples_time_idx ON samples(time)")
   db.execSQL("CREATE TABLE sessions(id INTEGER PRIMARY KEY AUTOINCREMENT,start_time INTEGER NOT NULL,end_time INTEGER,start_level INTEGER NOT NULL,end_level INTEGER)")
  }
- override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int){\n  if(oldVersion<2) db.execSQL("ALTER TABLE samples ADD COLUMN charge_counter INTEGER")\n }
+ override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int){
+  if(oldVersion<2) db.execSQL("ALTER TABLE samples ADD COLUMN charge_counter INTEGER")
+ }
  @Synchronized fun addSample(s:BatterySnapshot,time:Long=System.currentTimeMillis()){
   val level=s.level?:return
   writableDatabase.execSQL("INSERT INTO samples(time,level,temp,voltage,current,status,source,charge_counter) VALUES(?,?,?,?,?,?,?,?)",arrayOf(time,level,s.temperatureC,s.voltageMv,s.currentMa,s.status,s.source,s.chargeCounterUah))
