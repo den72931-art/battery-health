@@ -33,12 +33,12 @@ class HistoryStore(context:Context):SQLiteOpenHelper(context,"voltpulse_history.
   return out
  }
  fun exportCsv():String{
-  val b=StringBuilder("type,timestamp,start_level,end_level,temperature_c,voltage_mv,current_ma,status,power_source\\n")
+  val b=StringBuilder("type,timestamp,start_level,end_level,temperature_c,voltage_mv,current_ma,status,power_source\n")
   readableDatabase.rawQuery("SELECT time,level,temp,voltage,current,status,source FROM samples ORDER BY time",null).use{c->
-   while(c.moveToNext())b.append("sample,").append(c.getLong(0)).append(',').append(c.getInt(1)).append(",,").append(if(c.isNull(2))"" else c.getDouble(2)).append(',').append(if(c.isNull(3))"" else c.getInt(3)).append(',').append(if(c.isNull(4))"" else c.getDouble(4)).append(',').append(quote(c.getString(5))).append(',').append(quote(c.getString(6))).append('\\n')
+   while(c.moveToNext())b.append("sample,").append(c.getLong(0)).append(',').append(c.getInt(1)).append(",,").append(if(c.isNull(2))"" else c.getDouble(2)).append(',').append(if(c.isNull(3))"" else c.getInt(3)).append(',').append(if(c.isNull(4))"" else c.getDouble(4)).append(',').append(quote(c.getString(5))).append(',').append(quote(c.getString(6))).append('\n')
   }
   readableDatabase.rawQuery("SELECT start_time,end_time,start_level,end_level FROM sessions ORDER BY start_time",null).use{c->
-   while(c.moveToNext())b.append("session,").append(c.getLong(0)).append(',').append(c.getInt(2)).append(',').append(if(c.isNull(3))"" else c.getInt(3)).append(",,,,,").append(if(c.isNull(1))"active" else "closed").append('\\n')
+   while(c.moveToNext())b.append("session,").append(c.getLong(0)).append(',').append(c.getInt(2)).append(',').append(if(c.isNull(3))"" else c.getInt(3)).append(",,,,,").append(if(c.isNull(1))"active" else "closed").append('\n')
   }
   return b.toString()
  }
