@@ -3,23 +3,23 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-data class HistoryPoint(val time:Long,val level:Int,val temperatureC:Double?,val voltageMv:Int?,val status:String?,val source:String?)
+data class HistoryPoint(val time:Long,val level:Int,val temperatureC:Double?,val voltageMv:Int?,val status:String?,val source:String?,val chargeCounterUah:Int?)
 data class ChargeSession(val start:Long,val end:Long?,val startLevel:Int,val endLevel:Int?)
-class HistoryStore(context:Context):SQLiteOpenHelper(context,"voltpulse_history.db",null,1){
+class HistoryStore(context:Context):SQLiteOpenHelper(context,"voltpulse_history.db",null,2){
  override fun onCreate(db:SQLiteDatabase){
-  db.execSQL("CREATE TABLE samples(id INTEGER PRIMARY KEY AUTOINCREMENT,time INTEGER NOT NULL,level INTEGER NOT NULL,temp REAL,voltage INTEGER,current REAL,status TEXT,source TEXT)")
+  db.execSQL("CREATE TABLE samples(id INTEGER PRIMARY KEY AUTOINCREMENT,time INTEGER NOT NULL,level INTEGER NOT NULL,temp REAL,voltage INTEGER,current REAL,status TEXT,source TEXT,charge_counter INTEGER)")
   db.execSQL("CREATE INDEX samples_time_idx ON samples(time)")
   db.execSQL("CREATE TABLE sessions(id INTEGER PRIMARY KEY AUTOINCREMENT,start_time INTEGER NOT NULL,end_time INTEGER,start_level INTEGER NOT NULL,end_level INTEGER)")
  }
- override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int){}
+ override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int){\n  if(oldVersion<2) db.execSQL("ALTER TABLE samples ADD COLUMN charge_counter INTEGER")\n }
  @Synchronized fun addSample(s:BatterySnapshot,time:Long=System.currentTimeMillis()){
   val level=s.level?:return
-  writableDatabase.execSQL("INSERT INTO samples(time,level,temp,voltage,current,status,source) VALUES(?,?,?,?,?,?,?)",arrayOf(time,level,s.temperatureC,s.voltageMv,s.currentMa,s.status,s.source))
+  writableDatabase.execSQL("INSERT INTO samples(time,level,temp,voltage,current,status,source,charge_counter) VALUES(?,?,?,?,?,?,?,?)",arrayOf(time,level,s.temperatureC,s.voltageMv,s.currentMa,s.status,s.source,s.chargeCounterUah))
   writableDatabase.execSQL("DELETE FROM samples WHERE time < ?",arrayOf(time-30L*24*60*60*1000))
  }
  fun samples(hours:Int=24):List<HistoryPoint>{
   val out=mutableListOf<HistoryPoint>();val cutoff=System.currentTimeMillis()-hours.toLong()*3600000
-  readableDatabase.rawQuery("SELECT time,level,temp,voltage,status,source FROM samples WHERE time>=? ORDER BY time",arrayOf(cutoff.toString())).use{c->while(c.moveToNext())out+=HistoryPoint(c.getLong(0),c.getInt(1),if(c.isNull(2))null else c.getDouble(2),if(c.isNull(3))null else c.getInt(3),if(c.isNull(4))null else c.getString(4),if(c.isNull(5))null else c.getString(5))}
+  readableDatabase.rawQuery("SELECT time,level,temp,voltage,status,source,charge_counter FROM samples WHERE time>=? ORDER BY time",arrayOf(cutoff.toString())).use{c->while(c.moveToNext())out+=HistoryPoint(c.getLong(0),c.getInt(1),if(c.isNull(2))null else c.getDouble(2),if(c.isNull(3))null else c.getInt(3),if(c.isNull(4))null else c.getString(4),if(c.isNull(5))null else c.getString(5),if(c.isNull(6))null else c.getInt(6))}
   return out
  }
  @Synchronized fun startSession(time:Long,level:Int){
