@@ -1,248 +1,233 @@
 package com.voltpulse.app
-
+import android.Manifest
 import android.app.Activity
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.View
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
+import android.widget.*
+import java.text.DateFormat
+import java.util.Date
 import java.util.Locale
 
 class MainActivity : Activity() {
-    private val handler = Handler(Looper.getMainLooper())
-    private lateinit var content: LinearLayout
-    private var fahrenheit = false
-    private var selectedTab = "Dashboard"
-
-    private val refresh = object : Runnable {
+    private val handler=Handler(Looper.getMainLooper())
+    private lateinit var content:LinearLayout
+    private lateinit var store:HistoryStore
+    private lateinit var prefs:android.content.SharedPreferences
+    private var tab="Dashboard"
+    private var fahrenheit=false
+    private var lastSource="Battery"
+    private var testMinutes=5
+    private var testStart=0L
+    private var testEnd=0L
+    private var testStartLevel:Int?=null
+    private var testing=false
+    private val ticker=object:Runnable {
         override fun run() {
-            if (!isFinishing) {
-                render()
-                handler.postDelayed(this, 2_000L)
+            if(!isFinishing) {
+                val s=BatterySnapshot.read(this@MainActivity)
+                store.addSample(s)
+                val plugged=s.source!="Battery"
+                if(plugged && s.level!=null) store.startSession(System.currentTimeMillis(),s.level)
+                if(!plugged && lastSource!="Battery") store.finishSession(System.currentTimeMillis(),s.level)
+                lastSource=s.source
+                prefs.edit().putString("last_source",lastSource).apply()
+                if(prefs.getBoolean("alerts_enabled",true)) checkAlerts(s)
+                if(testing && System.currentTimeMillis()>=testEnd) stopTest()
+                render(s)
+                handler.postDelayed(this,5000)
             }
         }
     }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
+    override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = 0xFF05070A.toInt()
-        window.navigationBarColor = 0xFF05070A.toInt()
-        buildShell()
-        render()
+        store=HistoryStore(this)
+        prefs=getSharedPreferences("volt_pulse_settings",MODE_PRIVATE)
+        lastSource=prefs.getString("last_source","Battery") ?: "Battery"
+        window.statusBarColor=0xFF05070A.toInt()
+        window.navigationBarColor=0xFF05070A.toInt()
+        if(Build.VERSION.SDK_INT>=26) (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(
+            NotificationChannel("volt_pulse_alerts","VoltPulse alerts",NotificationManager.IMPORTANCE_DEFAULT))
+        if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),701)
+        buildUi()
+        render(BatterySnapshot.read(this))
+    }
+    override fun onResume(){super.onResume();handler.removeCallbacks(ticker);handler.post(ticker)}
+    override fun onPause(){handler.removeCallbacks(ticker);super.onPause()}
+    override fun onDestroy(){handler.removeCallbacks(ticker);store.close();super.onDestroy()}
+
+    private fun checkAlerts(s:BatterySnapshot) {
+        if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return
+        val level=s.level ?: return
+        if(prefs.getBoolean("charge_alarm",true) && s.status=="Charging" && level>=prefs.getInt("charge_target",80))
+            notifyAlert(1,"Charge target reached","Battery is at "+level+"%.")
+        if(prefs.getBoolean("low_alarm",true) && s.status=="Discharging" && level<=prefs.getInt("low_target",20))
+            notifyAlert(2,"Low battery","Battery has dropped to "+level+"%.")
+        if(prefs.getBoolean("heat_alarm",true) && (s.temperatureC ?: 0.0)>=prefs.getInt("heat_target",45))
+            notifyAlert(3,"Battery temperature high","Temperature crossed your configured threshold.")
+    }
+    private fun notifyAlert(id:Int,title:String,message:String) {
+        val n=android.app.Notification.Builder(this,"volt_pulse_alerts").setSmallIcon(android.R.drawable.ic_lock_idle_charging)
+            .setContentTitle(title).setContentText(message).setAutoCancel(true).build()
+        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(id,n)
     }
 
-    override fun onResume() {
-        super.onResume()
-        handler.removeCallbacks(refresh)
-        handler.post(refresh)
+    private fun buildUi() {
+        val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(0xFF05070A.toInt())}
+        val header=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(18),dp(15),dp(18),dp(12));setBackgroundColor(0xFF0B0E14.toInt())}
+        val brand=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        brand.addView(txt("VoltPulse",22f,0xFFFFFFFF.toInt(),true))
+        brand.addView(txt("PRO BATTERY DIAGNOSTICS",9f,0xFF94A3B8.toInt()))
+        header.addView(brand,LinearLayout.LayoutParams(0,-2,1f));header.addView(txt("● LIVE",11f,0xFF34D399.toInt()));root.addView(header)
+        val tabs=HorizontalScrollView(this).apply{isHorizontalScrollBarEnabled=false}
+        val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;setPadding(dp(8),dp(6),dp(8),dp(6))}
+        listOf("Dashboard","Health","History","Tests","Settings").forEach { name ->
+            row.addView(TextView(this).apply{text=name;textSize=12f;gravity=Gravity.CENTER;setPadding(dp(13),dp(10),dp(13),dp(10))
+                setTextColor(if(tab==name)0xFF34D399.toInt() else 0xFF94A3B8.toInt())
+                setOnClickListener{tab=name;render(BatterySnapshot.read(this@MainActivity))}})
+        }
+        tabs.addView(row);root.addView(tabs)
+        val scroll=ScrollView(this).apply{isFillViewport=true;setPadding(dp(14),dp(8),dp(14),dp(24))}
+        content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};scroll.addView(content);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f));setContentView(root)
     }
-
-    override fun onPause() {
-        handler.removeCallbacks(refresh)
-        super.onPause()
-    }
-
-    private fun buildShell() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xFF05070A.toInt())
-        }
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(20), dp(18), dp(20), dp(16))
-            setBackgroundColor(0xFF0B0E14.toInt())
-        }
-        val brand = TextView(this).apply {
-            text = "VoltPulse"
-            textSize = 22f
-            setTextColor(0xFFFFFFFF.toInt())
-            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
-        }
-        val subtitle = TextView(this).apply {
-            text = "BATTERY DIAGNOSTICS"
-            textSize = 9f
-            letterSpacing = 0.16f
-            setTextColor(0xFF94A3B8.toInt())
-        }
-        val brandColumn = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(brand)
-            addView(subtitle)
-        }
-        header.addView(brandColumn, LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(TextView(this).apply {
-            text = "● LIVE"
-            textSize = 11f
-            setTextColor(0xFF34D399.toInt())
-        })
-        root.addView(header)
-
-        val tabs = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-        }
-        listOf("Dashboard", "Health", "Device").forEach { tab ->
-            val button = TextView(this).apply {
-                text = tab
-                textSize = 12f
-                gravity = Gravity.CENTER
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-                setTextColor(if (selectedTab == tab) 0xFF34D399.toInt() else 0xFF94A3B8.toInt())
-                setOnClickListener {
-                    selectedTab = tab
-                    render()
-                }
-            }
-            tabs.addView(button, LinearLayout.LayoutParams(0, -2, 1f))
-        }
-        root.addView(tabs)
-
-        val scroll = ScrollView(this).apply {
-            isFillViewport = true
-            clipToPadding = false
-            setPadding(dp(14), dp(8), dp(14), dp(24))
-        }
-        content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        scroll.addView(content)
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        setContentView(root)
-    }
-
-    private fun render() {
-        if (!::content.isInitialized) return
-        val snapshot = BatterySnapshot.read(this)
+    private fun render(s:BatterySnapshot) {
+        if(!::content.isInitialized)return
         content.removeAllViews()
-        when (selectedTab) {
-            "Dashboard" -> renderDashboard(snapshot)
-            "Health" -> renderHealth(snapshot)
-            else -> renderDevice(snapshot)
-        }
+        when(tab){"Dashboard"->dashboard(s);"Health"->health(s);"History"->history();"Tests"->tests(s);"Settings"->settings()}
     }
-
-    private fun renderDashboard(s: BatterySnapshot) {
-        val hero = card().apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(18), dp(22), dp(18), dp(20))
+    private fun dashboard(s:BatterySnapshot) {
+        val hero=card().apply{gravity=Gravity.CENTER}
+        hero.addView(Gauge(this).apply{value=s.level},LinearLayout.LayoutParams(dp(176),dp(176)))
+        hero.addView(txt(s.level?.let{"$it% battery"} ?: "Battery level unavailable",21f,0xFFFFFFFF.toInt(),true))
+        hero.addView(txt(s.status,13f,0xFF34D399.toInt()));hero.addView(txt(s.source+" • live device reading",11f,0xFF94A3B8.toInt()))
+        content.addView(hero,margin())
+        val grid=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+        val a=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;layoutParams=LinearLayout.LayoutParams(0,-2,1f)}
+        val b=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;layoutParams=LinearLayout.LayoutParams(0,-2,1f)}
+        a.addView(metric("Current",s.currentMa?.let{"%.0f mA".format(it)} ?: "Unavailable","Battery current sensor"))
+        a.addView(metric("Temperature",s.temperatureC?.let{v->val t=if(fahrenheit)v*9/5+32 else v;"%.1f °%s".format(t,if(fahrenheit)"F" else "C")} ?: "Unavailable","Tap to toggle °C / °F").apply{setOnClickListener{fahrenheit=!fahrenheit;render(s)}})
+        b.addView(metric("Voltage",s.voltageMv?.let{"%.3f V".format(it/1000.0)} ?: "Unavailable","Battery voltage"))
+        b.addView(metric("Power",s.powerW?.let{"%.2f W".format(it)} ?: "Unavailable","Calculated current × voltage"))
+        grid.addView(a);grid.addView(b);content.addView(grid,margin())
+        content.addView(metric("Technology",s.technology ?: "Unavailable","Device-reported chemistry"),margin())
+        content.addView(metric("Health state",s.health,"Android health flag, not a health percentage"),margin())
+        content.addView(metric("Charge counter",s.chargeCounterUah?.let{"%.0f mAh".format(it/1000.0)} ?: "Unavailable","Not full-charge capacity"),margin())
+    }
+    private fun health(s:BatterySnapshot) {
+        content.addView(title("Battery health & capacity"))
+        content.addView(metric("Android health flag",s.health,"Hardware-reported condition"),margin())
+        content.addView(metric("Charge counter",s.chargeCounterUah?.let{"%.0f mAh".format(it/1000.0)} ?: "Unavailable","Instantaneous counter"),margin())
+        content.addView(metric("Design capacity","Unavailable","Not consistently exposed by Android APIs"),margin())
+        content.addView(metric("Full-charge capacity","Unavailable","Needs device-specific telemetry"),margin())
+        content.addView(metric("Cycle count","Unavailable","Not consistently exposed across devices"),margin())
+        content.addView(txt("No fabricated health score: a reliable percentage needs design and full-charge capacity.",12f,0xFF94A3B8.toInt()))
+    }
+    private fun history() {
+        content.addView(title("Battery history • 24 hours"))
+        val points=store.samples(24)
+        content.addView(card().apply{addView(HistoryChart(this@MainActivity).apply{this.points=points},LinearLayout.LayoutParams(-1,dp(220)))},margin())
+        content.addView(metric("Recorded samples",points.size.toString(),"Collected while app is open"),margin())
+        content.addView(title("Charging sessions"))
+        val sessions=store.sessions()
+        if(sessions.isEmpty())content.addView(txt("No charging sessions recorded yet.",12f,0xFF94A3B8.toInt()))
+        sessions.take(12).forEach { s ->
+            val end=s.end?.let{DateFormat.getDateTimeInstance().format(Date(it))} ?: "In progress"
+            val finalLevel=s.endLevel?.let{"$it%"} ?: "—"
+            content.addView(metric(DateFormat.getDateTimeInstance().format(Date(s.start)),"Start "+s.startLevel+"% → "+finalLevel,end),margin())
         }
-        hero.addView(BatteryGauge(this).apply { percent = s.level }, LinearLayout.LayoutParams(dp(190), dp(190)))
-        hero.addView(label(s.level?.let { "$it% battery" } ?: "Battery level unavailable", 21f, 0xFFFFFFFF.toInt(), true))
-        hero.addView(label(s.status, 13f, 0xFF34D399.toInt()))
-        hero.addView(label("${s.source} • live device reading", 11f, 0xFF94A3B8.toInt()))
-        content.addView(hero, marginBottom())
-
-        val grid = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
-        val right = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
-        left.addView(metric("Current", s.currentMa?.let { String.format(Locale.US, "%.0f mA", it) } ?: "Unavailable", "Raw battery-current sensor"))
-        left.addView(metric("Temperature", s.temperatureC?.let {
-            val shown = if (fahrenheit) it * 9.0 / 5.0 + 32.0 else it
-            String.format(Locale.US, "%.1f °%s", shown, if (fahrenheit) "F" else "C")
-        } ?: "Unavailable", "Tap to switch °C / °F").apply {
-            setOnClickListener { fahrenheit = !fahrenheit; render() }
+        content.addView(action("Export history as CSV"){exportCsv()})
+        content.addView(txt("Up to 30 days of local samples are retained.",10f,0xFF64748B.toInt()))
+    }
+    private fun tests(s:BatterySnapshot) {
+        content.addView(title("Battery observation test"))
+        content.addView(txt("Measures real battery level and temperature. No artificial CPU/GPU stress is run.",12f,0xFF94A3B8.toInt()))
+        val choices=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+        listOf(5,15,30).forEach{m->choices.addView(Button(this).apply{text="$m min";isEnabled=!testing;setOnClickListener{testMinutes=m;render(s)}},LinearLayout.LayoutParams(0,-2,1f))}
+        content.addView(choices,margin());content.addView(metric("Duration","$testMinutes minutes","Screen-on observation"),margin())
+        if(testing){
+            val sec=((testEnd-System.currentTimeMillis())/1000).coerceAtLeast(0)
+            content.addView(metric("Test running",(sec/60).toString()+"m "+(sec%60)+"s remaining","Started "+DateFormat.getTimeInstance().format(Date(testStart))),margin())
+            content.addView(action("Stop test"){stopTest();render(BatterySnapshot.read(this))})
+        }else content.addView(action("Start observation test"){
+            val now=BatterySnapshot.read(this);testStart=System.currentTimeMillis();testEnd=testStart+testMinutes*60000L
+            testStartLevel=now.level;testing=true;render(now)
         })
-        right.addView(metric("Voltage", s.voltageMv?.let { String.format(Locale.US, "%.3f V", it / 1000.0) } ?: "Unavailable", "Battery voltage"))
-        right.addView(metric("Power", s.powerW?.let { String.format(Locale.US, "%.2f W", it) } ?: "Unavailable", "Calculated from current × voltage"))
-        grid.addView(left)
-        grid.addView(right)
-        content.addView(grid, marginBottom())
-        content.addView(metric("Battery technology", s.technology ?: "Unavailable", "Reported by device firmware"), marginBottom())
-        content.addView(metric("Battery health state", s.health, "Android-reported health flag"), marginBottom())
-    }
-
-    private fun renderHealth(s: BatterySnapshot) {
-        content.addView(sectionTitle("Battery health & capacity"))
-        content.addView(metric("Android health flag", s.health, "Not a battery-health percentage"), marginBottom())
-        content.addView(metric("Charge counter", s.chargeCounterUah?.let { String.format(Locale.US, "%.0f mAh", it / 1000.0) } ?: "Unavailable", "Counter reading; not guaranteed full capacity"), marginBottom())
-        content.addView(metric("Design capacity", "Unavailable", "Not consistently exposed by public Android APIs"), marginBottom())
-        content.addView(metric("Full-charge capacity", "Unavailable", "Requires supported device-specific telemetry"), marginBottom())
-        content.addView(metric("Cycle count", "Unavailable", "Not consistently exposed across Android devices"), marginBottom())
-        content.addView(label("VoltPulse will not invent a health score from incomplete readings.", 12f, 0xFF94A3B8.toInt()))
-    }
-
-    private fun renderDevice(s: BatterySnapshot) {
-        content.addView(sectionTitle("Device & power source"))
-        content.addView(metric("Manufacturer", android.os.Build.MANUFACTURER, "Android device information"), marginBottom())
-        content.addView(metric("Model", android.os.Build.MODEL, "Device model"), marginBottom())
-        content.addView(metric("Android version", android.os.Build.VERSION.RELEASE, "API ${android.os.Build.VERSION.SDK_INT}"), marginBottom())
-        content.addView(metric("Power source", s.source, "Detected from battery status broadcast"), marginBottom())
-        content.addView(metric("Charging status", s.status, "Detected from battery status broadcast"), marginBottom())
-        content.addView(metric("Technology", s.technology ?: "Unavailable", "Reported by device firmware"), marginBottom())
-    }
-
-    private fun metric(title: String, value: String, hint: String): LinearLayout {
-        val box = card().apply { setPadding(dp(14), dp(13), dp(14), dp(13)) }
-        box.addView(label(title, 11f, 0xFF94A3B8.toInt()))
-        box.addView(label(value, 18f, 0xFFFFFFFF.toInt(), true))
-        box.addView(label(hint, 9f, 0xFF64748B.toInt()))
-        return box
-    }
-
-    private fun sectionTitle(text: String) = label(text, 18f, 0xFFFFFFFF.toInt(), true).apply {
-        setPadding(dp(2), dp(12), dp(2), dp(12))
-    }
-
-    private fun card() = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(dp(12), dp(12), dp(12), dp(12))
-        background = android.graphics.drawable.GradientDrawable().apply {
-            setColor(0xFF141923.toInt())
-            cornerRadius = dp(20).toFloat()
-            setStroke(dp(1), 0xFF273244.toInt())
+        content.addView(metric("Current battery",s.level?.let{"$it%"} ?: "Unavailable","Actual device reading"),margin())
+        if(!testing && testStart>0L){
+            val end=s.level
+            val drain=if(testStartLevel!=null && end!=null)(testStartLevel!!-end).toString()+" percentage points" else "Unavailable"
+            content.addView(metric("Last test result",drain,"Observation complete or stopped"),margin())
         }
     }
-
-    private fun label(text: String, size: Float, color: Int, bold: Boolean = false) =
-        TextView(this).apply {
-            this.text = text
-            textSize = size
-            setTextColor(color)
-            if (bold) typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
-            setPadding(0, dp(3), 0, dp(3))
-        }
-
-    private fun marginBottom() = LinearLayout.LayoutParams(-1, -2).apply {
-        bottomMargin = dp(10)
+    private fun stopTest(){testing=false;prefs.edit().putLong("last_test_start",testStart).putInt("last_test_start_level",testStartLevel ?: -1).putLong("last_test_end",System.currentTimeMillis()).apply()}
+    private fun settings() {
+        content.addView(title("Alerts & preferences"))
+        toggle("Enable notifications","alerts_enabled",true);toggle("Charge target alert","charge_alarm",true)
+        toggle("Low battery alert","low_alarm",true);toggle("Overheating alert","heat_alarm",true)
+        threshold("Charge alert at","charge_target",80,50,100,"%")
+        threshold("Low battery alert at","low_target",20,5,40,"%")
+        threshold("Temperature alert at","heat_target",45,38,60,"°C")
+        content.addView(txt("Alerts are evaluated while VoltPulse is running. Android may restrict background execution.",10f,0xFF94A3B8.toInt()))
+        content.addView(title("About"));content.addView(metric("Version","0.2.0","Native Kotlin • Android 8.0+"),margin())
+        content.addView(metric("Privacy","Local storage only","No account or cloud upload"),margin())
     }
-
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+    private fun toggle(label:String,key:String,default:Boolean){
+        val row=card().apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
+        row.addView(txt(label,14f,0xFFFFFFFF.toInt()),LinearLayout.LayoutParams(0,-2,1f))
+        row.addView(Switch(this).apply{isChecked=prefs.getBoolean(key,default);setOnCheckedChangeListener{_,v->prefs.edit().putBoolean(key,v).apply()}})
+        content.addView(row,margin())
+    }
+    private fun threshold(label:String,key:String,default:Int,min:Int,max:Int,suffix:String){
+        val box=card();val value=txt(label+": "+prefs.getInt(key,default)+suffix,13f,0xFFFFFFFF.toInt(),true);box.addView(value)
+        box.addView(SeekBar(this).apply{this.max=max-min;progress=(prefs.getInt(key,default)-min).coerceIn(0,this.max)
+            setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+                override fun onProgressChanged(seekBar:SeekBar?,p:Int,fromUser:Boolean){val v=min+p;value.text=label+": "+v+suffix;if(fromUser)prefs.edit().putInt(key,v).apply()}
+                override fun onStartTrackingTouch(seekBar:SeekBar?){}
+                override fun onStopTrackingTouch(seekBar:SeekBar?){}
+            })})
+        content.addView(box,margin())
+    }
+    private fun exportCsv(){
+        val i=Intent(Intent.ACTION_CREATE_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="text/csv";putExtra(Intent.EXTRA_TITLE,"VoltPulse-history.csv")}
+        startActivityForResult(i,702)
+    }
+    @Deprecated("Legacy result API supports minSdk 26")
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
+        super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==702 && resultCode==RESULT_OK){
+            val uri:Uri=data?.data ?: return
+            try{contentResolver.openOutputStream(uri)?.bufferedWriter()?.use{it.write(store.exportCsv())};Toast.makeText(this,"CSV export saved",Toast.LENGTH_SHORT).show()}
+            catch(e:Exception){Toast.makeText(this,"Export failed",Toast.LENGTH_LONG).show()}
+        }
+    }
+    private fun metric(name:String,value:String,hint:String):LinearLayout{
+        val box=card().apply{setPadding(dp(13),dp(11),dp(13),dp(11))}
+        box.addView(txt(name,11f,0xFF94A3B8.toInt()));box.addView(txt(value,18f,0xFFFFFFFF.toInt(),true));box.addView(txt(hint,9f,0xFF64748B.toInt()));return box
+    }
+    private fun title(s:String)=txt(s,18f,0xFFFFFFFF.toInt(),true).apply{setPadding(dp(2),dp(12),dp(2),dp(12))}
+    private fun card()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(14),dp(14),dp(14),dp(14));background=android.graphics.drawable.GradientDrawable().apply{setColor(0xFF141923.toInt());cornerRadius=dp(20).toFloat();setStroke(dp(1),0xFF273244.toInt())}}
+    private fun txt(s:String,size:Float,color:Int,bold:Boolean=false)=TextView(this).apply{text=s;textSize=size;setTextColor(color);if(bold)typeface=android.graphics.Typeface.DEFAULT_BOLD;setPadding(0,dp(3),0,dp(3))}
+    private fun action(s:String,run:()->Unit)=Button(this).apply{text=s;setOnClickListener{run()}}
+    private fun margin()=LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)}
+    private fun dp(v:Int)=(v*resources.displayMetrics.density).toInt()
 }
-
-private class BatteryGauge(context: android.content.Context) : View(context) {
-    var percent: Int? = null
-        set(value) { field = value?.coerceIn(0, 100); invalidate() }
-
-    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF263244.toInt()
-        style = Paint.Style.STROKE
-        strokeWidth = 12f
-        strokeCap = Paint.Cap.ROUND
-    }
-    private val progress = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF10B981.toInt()
-        style = Paint.Style.STROKE
-        strokeWidth = 12f
-        strokeCap = Paint.Cap.ROUND
-    }
-    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFFFFFF.toInt()
-        textSize = 43f
-        textAlign = Paint.Align.CENTER
-        typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val inset = 16f
-        val rect = RectF(inset, inset, width - inset, height - inset)
-        canvas.drawArc(rect, -90f, 360f, false, track)
-        percent?.let { canvas.drawArc(rect, -90f, 360f * it / 100f, false, progress) }
-        canvas.drawText(percent?.let { "$it%" } ?: "--", width / 2f, height / 2f + 15f, text)
-    }
+private class Gauge(context:android.content.Context):View(context){
+    var value:Int?=null
+        set(v){field=v?.coerceIn(0,100);invalidate()}
+    private val track=Paint(3).apply{color=0xFF263244.toInt();style=Paint.Style.STROKE;strokeWidth=12f;strokeCap=Paint.Cap.ROUND}
+    private val progress=Paint(3).apply{color=0xFF10B981.toInt();style=Paint.Style.STROKE;strokeWidth=12f;strokeCap=Paint.Cap.ROUND}
+    private val text=Paint(3).apply{color=-1;textSize=43f;textAlign=Paint.Align.CENTER;typeface=android.graphics.Typeface.DEFAULT_BOLD}
+    override fun onDraw(canvas:Canvas){super.onDraw(canvas);val p=16f;val rect=RectF(p,p,width-p,height-p);canvas.drawArc(rect,-90f,360f,false,track);value?.let{canvas.drawArc(rect,-90f,360f*it/100f,false,progress)};canvas.drawText(value?.let{"$it%"} ?: "--",width/2f,height/2f+15f,text)}
 }
