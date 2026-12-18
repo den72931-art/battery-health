@@ -3,7 +3,8 @@ Native Kotlin Android battery diagnostics app (Android 8.0+).
 
 ## Implemented
 - Live battery level, status, source, voltage, temperature, chemistry, current and calculated power where exposed by hardware.
-- Battery health diagnostics distinguish the Android health-state flag from a measured health percentage. Design capacity, BMS full-charge capacity and hardware cycle count are shown only when readable from device telemetry.\n- Full-charge capacity observation test estimates capacity only from real charge-counter samples over at least a 30-percentage-point discharge with at least six valid samples; it never substitutes a remaining-charge counter for full-charge capacity.
+- Battery health diagnostics distinguish the Android health-state flag from a measured health percentage. Design capacity, BMS full-charge capacity and hardware cycle count are shown only when readable from device telemetry.
+- Full-charge capacity observation test estimates capacity only from real charge-counter samples over at least a 30-percentage-point discharge with at least six valid samples; it never substitutes a remaining-charge counter for full-charge capacity.
 - Local SQLite history, 24-hour chart, charging-session records and CSV export.
 - Configurable charge-target, low-battery and overheating notifications.
 - 5/15/30-minute screen-on battery observation test (not a synthetic CPU/GPU benchmark).
@@ -27,5 +28,11 @@ The foreground service uses Android's `specialUse` foreground-service type for u
 ## Charging and drain estimates
 Charging speed and drain rate are calculated from recorded battery percentage changes over a recent window. Estimates require at least five minutes and a measurable percentage change; otherwise the app displays that more data is needed. These are rough trend estimates, not charger wattage or guaranteed remaining time. Screen brightness, network, workload, temperature, and battery-gauge rounding can change the result.
 
-## Battery capacity measurement\n- Start **Tests → Full-charge capacity measurement**, unplug the phone and use it normally while it discharges. Do not intentionally overheat or force a deep discharge.\n- Keep background monitoring enabled while the phone is locked, or keep VoltPulse open so samples continue.\n- The estimate requires readable charge-counter data, at least six valid discharging samples, and at least a 30 percentage-point state-of-charge span. If requirements are not met, the app reports insufficient data.\n- A test estimate is labelled as an estimate and is not a BMS reading. Capacity health percentage is shown only when design capacity and full-charge capacity are both available. No Good/Excellent badge is inferred from Android health state.\n\n## Measurement limitations
+## Battery capacity measurement
+- Start **Tests → Full-charge capacity measurement**, unplug the phone and use it normally while it discharges. Do not intentionally overheat or force a deep discharge.
+- Keep background monitoring enabled while the phone is locked, or keep VoltPulse open so samples continue.
+- The estimate requires readable charge-counter data, at least six valid discharging samples, and at least a 30 percentage-point state-of-charge span. If requirements are not met, the app reports insufficient data.
+- A test estimate is labelled as an estimate and is not a BMS reading. Capacity health percentage is shown only when design capacity and full-charge capacity are both available. No Good/Excellent badge is inferred from Android health state.
+
+## Measurement limitations
 Android and device vendors do not expose every battery metric consistently. Unsupported design capacity, full-charge capacity, cycle count, and other unavailable values are shown as unavailable rather than estimated or fabricated. Background operation must be tested on each device, including screen-off and battery-optimization behavior.
