@@ -200,15 +200,34 @@ class MainActivity : Activity() {
         val points=store.samples(24)
         content.addView(card().apply{addView(HistoryChart(this@MainActivity).apply{this.points=points},LinearLayout.LayoutParams(-1,dp(220)))},margin())
         content.addView(metric("Recorded samples",points.size.toString(),"Collected while app is open or background monitoring is enabled"),margin())
-        content.addView(title("Charging sessions"))
+        val temperatures=points.mapNotNull{it.temperatureC}
+        val voltages=points.mapNotNull{it.voltageMv}
+        content.addView(metric("Temperature range",if(temperatures.isEmpty())"Unavailable" else "${"%.1f".format(temperatures.minOrNull())}–${"%.1f".format(temperatures.maxOrNull())} °C","Recorded battery sensor readings"),margin())
+        content.addView(metric("Voltage range",if(voltages.isEmpty())"Unavailable" else "${"%.3f".format(voltages.minOrNull()!!/1000.0)}–${"%.3f".format(voltages.maxOrNull()!!/1000.0)} V","Recorded battery voltage"),margin())
+
+        content.addView(title("Screen-on / screen-off discharge"))
+        val screen=PowerSessionMetrics.screenDrain(points)
+        content.addView(metric("Screen-on drain",screen.screenOnPercentPerHour?.let{"%.1f%% per hour".format(it)} ?: "Insufficient data","${screen.screenOnSamples} valid discharging samples; requires 10+ minutes and measurable drain"),margin())
+        content.addView(metric("Screen-off drain",screen.screenOffPercentPerHour?.let{"%.1f%% per hour".format(it)} ?: "Insufficient data","${screen.screenOffSamples} valid discharging samples; requires 10+ minutes and measurable drain"),margin())
+
+        content.addView(title("Charging & discharging sessions"))
         val sessions=store.sessions()
-        if(sessions.isEmpty())content.addView(txt("No charging sessions recorded yet.",12f,0xFF94A3B8.toInt()))
-        sessions.take(12).forEach { s ->
-            val end=s.end?.let{DateFormat.getDateTimeInstance().format(Date(it))} ?: "In progress"
-            val finalLevel=s.endLevel?.let{"$it%"} ?: "—"
-            content.addView(metric(DateFormat.getDateTimeInstance().format(Date(s.start)),"Start "+s.startLevel+"% → "+finalLevel,end),margin())
+        if(sessions.isEmpty())content.addView(txt("No complete power sessions recorded yet. Keep VoltPulse open or enable background monitoring.",12f,0xFF94A3B8.toInt()))
+        sessions.take(20).forEach { session ->
+            val end=session.end ?: System.currentTimeMillis()
+            val pointsForSession=store.samplesBetween(session.start,end)
+            val m=PowerSessionMetrics.measure(session,pointsForSession)
+            val duration=formatDuration(m.durationMs)
+            val endLabel=session.end?.let{DateFormat.getDateTimeInstance().format(Date(it))} ?: "In progress"
+            val levelText=session.endLevel?.let{"${session.startLevel}% → ${it}%"} ?: "${session.startLevel}% → ongoing"
+            val rateLabel=if(session.type=="Charging")"Average charge rate" else "Average discharge rate"
+            val rate=m.ratePercentPerHour?.let{"%.1f%%/hour".format(kotlin.math.abs(it))} ?: "Insufficient data"
+            val mah=m.rateMahPerHour?.let{" • %.0f mAh/hour".format(it)} ?: ""
+            val temp=m.averageTemperatureC?.let{" • avg %.1f °C".format(it)} ?: ""
+            content.addView(metric("${session.type} • $duration",levelText,"$endLabel • $rateLabel: $rate$mah$temp • ${m.sampleCount} samples"),margin())
         }
         content.addView(action("Export history as CSV"){exportCsv()})
+        content.addView(txt("Rates are calculated from recorded device readings, not estimated from charger labels. Gaps, small level changes or missing charge-counter data are reported as insufficient.",10f,0xFF64748B.toInt()))
         content.addView(txt("Up to 30 days of local samples are retained.",10f,0xFF64748B.toInt()))
     }
     private fun tests(s:BatterySnapshot) {
