@@ -28,6 +28,7 @@ class MainActivity : Activity() {
     private var tab="Dashboard"
     private var fahrenheit=false
     private var lastSource="Battery"
+    private var lastSampleAt=0L
     private var testMinutes=5
     private var testStart=0L
     private var testEnd=0L
@@ -37,7 +38,8 @@ class MainActivity : Activity() {
         override fun run() {
             if(!isFinishing) {
                 val s=BatterySnapshot.read(this@MainActivity)
-                store.addSample(s)
+                val now=System.currentTimeMillis()
+                if(now-lastSampleAt>=30_000L){store.addSample(s,now);lastSampleAt=now}
                 val plugged=s.source!="Battery"
                 if(plugged && s.level!=null) store.startSession(System.currentTimeMillis(),s.level)
                 if(!plugged && lastSource!="Battery") store.finishSession(System.currentTimeMillis(),s.level)
@@ -71,12 +73,18 @@ class MainActivity : Activity() {
     private fun checkAlerts(s:BatterySnapshot) {
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return
         val level=s.level ?: return
-        if(prefs.getBoolean("charge_alarm",true) && s.status=="Charging" && level>=prefs.getInt("charge_target",80))
-            notifyAlert(1,"Charge target reached","Battery is at "+level+"%.")
-        if(prefs.getBoolean("low_alarm",true) && s.status=="Discharging" && level<=prefs.getInt("low_target",20))
-            notifyAlert(2,"Low battery","Battery has dropped to "+level+"%.")
-        if(prefs.getBoolean("heat_alarm",true) && (s.temperatureC ?: 0.0)>=prefs.getInt("heat_target",45))
-            notifyAlert(3,"Battery temperature high","Temperature crossed your configured threshold.")
+        val charge=prefs.getBoolean("charge_alarm",true) && s.status=="Charging" && level>=prefs.getInt("charge_target",80)
+        val low=prefs.getBoolean("low_alarm",true) && s.status=="Discharging" && level<=prefs.getInt("low_target",20)
+        val hot=prefs.getBoolean("heat_alarm",true) && (s.temperatureC ?: 0.0)>=prefs.getInt("heat_target",45)
+        edgeAlert(1,charge,"Charge target reached","Battery is at "+level+"%.")
+        edgeAlert(2,low,"Low battery","Battery has dropped to "+level+"%.")
+        edgeAlert(3,hot,"Battery temperature high","Temperature crossed your configured threshold.")
+    }
+    private fun edgeAlert(id:Int,active:Boolean,title:String,message:String){
+        val key="alert_active_"+id
+        val wasActive=prefs.getBoolean(key,false)
+        if(active && !wasActive) notifyAlert(id,title,message)
+        if(active!=wasActive) prefs.edit().putBoolean(key,active).apply()
     }
     private fun notifyAlert(id:Int,title:String,message:String) {
         val n=android.app.Notification.Builder(this,"volt_pulse_alerts").setSmallIcon(android.R.drawable.ic_lock_idle_charging)
