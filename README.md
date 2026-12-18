@@ -5,17 +5,17 @@ Native Kotlin Android battery diagnostics app (Android 8.0+).
 - Live battery level, status, source, voltage, temperature, chemistry, current and calculated power where exposed by hardware.
 - Battery health diagnostics distinguish the Android health-state flag from a measured health percentage. Design capacity, BMS full-charge capacity and hardware cycle count are shown only when readable from device telemetry.
 - Full-charge capacity observation test estimates capacity only from real charge-counter samples over at least a 30-percentage-point discharge with at least six valid samples; it never substitutes a remaining-charge counter for full-charge capacity.
-- Local SQLite history, 24-hour chart, charging-session records and CSV export.
+- Local SQLite history, 24-hour chart, charging and discharging session durations, measured percentage-per-hour and charge-counter mAh-per-hour rates, temperature summaries and CSV export.\n- Screen-on versus screen-off discharge-rate comparison, based on recorded screen state and real discharging samples.
 - Configurable charge-target, low-battery and overheating notifications.
 - 5/15/30-minute screen-on battery observation test (not a synthetic CPU/GPU benchmark).
 - Optional foreground-service background monitoring with an ongoing notification and 30-second sampling.
-- Trend-based charging speed, configurable charge-target ETA, discharge rate, and estimated remaining time when enough recent samples exist.
+- Trend-based charging speed, configurable charge-target ETA, discharge rate, and estimated remaining time when enough recent samples exist. Session averages are calculated from recorded sample windows; mAh/hour is omitted when charge-counter readings are missing or inconsistent.\n- Charging/discharging session rates require at least five minutes of usable samples, a measurable level change, and no large sampling gap. Screen-on/off comparisons require at least ten minutes of valid samples per state. Missing data is labelled insufficient rather than guessed.
 - Local preferences and device-only storage.
 
 ## Installing app updates without uninstalling
 - The Android application ID is permanently `com.voltpulse.app`; do not change it for normal updates.
-- Every update must increase `versionCode` and keep the same signing key. The current app version is `0.5.0` (versionCode 6).
-- GitHub Actions uses a stable signing key when the four `VOLTPULSE_*` repository Actions secrets are configured. Without them, CI falls back to the runner's temporary debug key; that APK is not guaranteed to update an APK from another run.
+- Every update must increase `versionCode` and keep the same signing key. The current app version is `0.6.0` (versionCode 7).
+- GitHub Actions requires the four `VOLTPULSE_*` repository Actions secrets and fails rather than creating an APK with a temporary key.
 - Create one long-lived Android upload keystore and store its Base64 contents as `VOLTPULSE_KEYSTORE_BASE64`, plus `VOLTPULSE_KEYSTORE_PASSWORD`, `VOLTPULSE_KEY_ALIAS`, and `VOLTPULSE_KEY_PASSWORD` in GitHub repository Actions secrets. Never commit or share the keystore or passwords.
 - Keep the keystore backed up securely. Losing it prevents signing compatible updates to installations signed with that key.
 - Android installs a compatible signed APK over the existing app. The app's SQLite database and preferences remain in place during a normal package update; do not uninstall to update.
