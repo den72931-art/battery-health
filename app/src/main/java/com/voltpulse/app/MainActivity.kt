@@ -131,7 +131,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(dp(18), dp(22), dp(18), dp(20))
         }
-        hero.addView(BatteryGauge(this).apply { percent = s.level ?: 0 }, LinearLayout.LayoutParams(dp(190), dp(190)))
+        hero.addView(BatteryGauge(this).apply { percent = s.level }, LinearLayout.LayoutParams(dp(190), dp(190)))
         hero.addView(label(s.level?.let { "$it% battery" } ?: "Battery level unavailable", 21f, 0xFFFFFFFF.toInt(), true))
         hero.addView(label(s.status, 13f, 0xFF34D399.toInt()))
         hero.addView(label("${s.source} • live device reading", 11f, 0xFF94A3B8.toInt()))
@@ -215,8 +215,8 @@ class MainActivity : Activity() {
 }
 
 private class BatteryGauge(context: android.content.Context) : View(context) {
-    var percent: Int = 0
-        set(value) { field = value.coerceIn(0, 100); invalidate() }
+    var percent: Int? = null
+        set(value) { field = value?.coerceIn(0, 100); invalidate() }
 
     private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFF263244.toInt()
@@ -242,7 +242,7 @@ private class BatteryGauge(context: android.content.Context) : View(context) {
         val inset = 16f
         val rect = RectF(inset, inset, width - inset, height - inset)
         canvas.drawArc(rect, -90f, 360f, false, track)
-        canvas.drawArc(rect, -90f, 360f * percent / 100f, false, progress)
-        canvas.drawText("$percent%", width / 2f, height / 2f + 15f, text)
+        percent?.let { canvas.drawArc(rect, -90f, 360f * it / 100f, false, progress) }
+        canvas.drawText(percent?.let { "$it%" } ?: "--", width / 2f, height / 2f + 15f, text)
     }
 }
