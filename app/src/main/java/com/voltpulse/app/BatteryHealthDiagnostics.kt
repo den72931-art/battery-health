@@ -1,6 +1,6 @@
 package com.voltpulse.app
 
-import java.io.File
+import android.content.Context\nimport android.content.Intent\nimport android.content.IntentFilter\nimport android.os.BatteryManager\nimport java.io.File
 
 data class HardwareBatteryMetrics(
     val designCapacityUah: Long?,
@@ -27,7 +27,7 @@ object BatteryHealthDiagnostics {
     private val roots = listOf("/sys/class/power_supply", "/sys/class/power_supply/battery")
     private val names = listOf("charge_full_design", "charge_full", "cycle_count")
 
-    fun readHardwareMetrics(): HardwareBatteryMetrics {
+    fun readHardwareMetrics(context: Context? = null): HardwareBatteryMetrics {
         val found = mutableMapOf<String, Long>()
         val readable = mutableListOf<String>()
         val dirs = linkedSetOf<File>()
