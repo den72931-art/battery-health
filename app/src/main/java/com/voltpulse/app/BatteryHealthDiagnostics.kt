@@ -1,6 +1,10 @@
 package com.voltpulse.app
 
-import android.content.Context\nimport android.content.Intent\nimport android.content.IntentFilter\nimport android.os.BatteryManager\nimport java.io.File
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import java.io.File
 
 data class HardwareBatteryMetrics(
     val designCapacityUah: Long?,
@@ -49,10 +53,17 @@ object BatteryHealthDiagnostics {
                 }
             }
         }
+        val broadcastCycleCount = context?.let { ctx ->
+            runCatching {
+                ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                    ?.getIntExtra(BatteryManager.EXTRA_CYCLE_COUNT, -1)
+                    ?.takeIf { it >= 0 }
+            }.getOrNull()
+        }
         return HardwareBatteryMetrics(
             designCapacityUah = found["charge_full_design"],
             fullChargeCapacityUah = found["charge_full"],
-            cycleCount = found["cycle_count"]?.takeIf { it <= Int.MAX_VALUE }?.toInt(),
+            cycleCount = found["cycle_count"]?.takeIf { it <= Int.MAX_VALUE }?.toInt() ?: broadcastCycleCount,
             readableNodes = readable
         )
     }
