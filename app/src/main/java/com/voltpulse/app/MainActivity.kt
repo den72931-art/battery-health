@@ -148,7 +148,7 @@ class MainActivity : Activity() {
         content.addView(title("Battery history • 24 hours"))
         val points=store.samples(24)
         content.addView(card().apply{addView(HistoryChart(this@MainActivity).apply{this.points=points},LinearLayout.LayoutParams(-1,dp(220)))},margin())
-        content.addView(metric("Recorded samples",points.size.toString(),"Collected while app is open"),margin())
+        content.addView(metric("Recorded samples",points.size.toString(),"Collected while app is open or background monitoring is enabled"),margin())
         content.addView(title("Charging sessions"))
         val sessions=store.sessions()
         if(sessions.isEmpty())content.addView(txt("No charging sessions recorded yet.",12f,0xFF94A3B8.toInt()))
@@ -192,7 +192,7 @@ class MainActivity : Activity() {
         threshold("Low battery alert at","low_target",20,5,40,"%")
         threshold("Temperature alert at","heat_target",45,38,60,"°C")
         content.addView(txt("Background monitoring uses an ongoing notification and samples every 30 seconds. Android or the device manufacturer may still restrict background execution.",10f,0xFF94A3B8.toInt()))
-        content.addView(title("About"));content.addView(metric("Version","0.2.0","Native Kotlin • Android 8.0+"),margin())
+        content.addView(title("About"));content.addView(metric("Version","0.3.0","Native Kotlin • Android 8.0+"),margin())
         content.addView(metric("Privacy","Local storage only","No account or cloud upload"),margin())
     }
     private fun backgroundMonitoringToggle(){
