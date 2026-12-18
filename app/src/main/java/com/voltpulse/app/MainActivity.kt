@@ -186,7 +186,8 @@ class MainActivity : Activity() {
         content.addView(metric("System health flag",s.health,"Android condition flag only; not a battery-health percentage"),margin())
         content.addView(metric("Design capacity",hardware.designCapacityUah?.let{"%.0f mAh".format(it/1000.0)} ?: "Unavailable","Only from readable device BMS/kernel data"),margin())
         content.addView(metric("Full-charge capacity",fullCapacity?.let{"%.0f mAh".format(it/1000.0)} ?: "Unavailable",fullSource),margin())
-        val healthLabel=if(hardware.fullChargeCapacityUah!=null) "Capacity ratio (BMS)" else if(estimate!=null) "Capacity ratio (estimate)" else "Capacity health"\n        content.addView(metric(healthLabel,healthPercent?.let{"$it%"} ?: "Not measured","Calculated only when design capacity and full-charge capacity are both available"),margin())
+        val healthLabel=if(hardware.fullChargeCapacityUah!=null) "Capacity ratio (BMS)" else if(estimate!=null) "Capacity ratio (estimate)" else "Capacity health"
+        content.addView(metric(healthLabel,healthPercent?.let{"$it%"} ?: "Not measured","Calculated only when design capacity and full-charge capacity are both available"),margin())
         content.addView(metric("Hardware cycle count",hardware.cycleCount?.toString() ?: "Unavailable","Lifetime value only when exposed by device hardware"),margin())
         content.addView(txt("No green Good/Excellent rating is generated from Android's health flag. A test estimate is not a hardware reading and can vary with gauge accuracy, temperature and device load.",11f,0xFF94A3B8.toInt()))
         if(hardware.readableNodes.isNotEmpty()) content.addView(txt("Readable battery data nodes: "+hardware.readableNodes.size,10f,0xFF64748B.toInt()))
