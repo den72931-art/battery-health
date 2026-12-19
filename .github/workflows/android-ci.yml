@@ -45,6 +45,19 @@ jobs:
           echo "Stable signing key and alias validated."
       - name: Build debug APK
         run: gradle --no-daemon testDebugUnitTest assembleDebug
+      - name: Verify APK update signing certificate
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          "$BUILD_TOOLS/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | tee "$RUNNER_TEMP/apk-cert.txt"
+          EXPECTED="5518584396864b860d3618bfb2d8c6bba2ebbed3a19ec2807bd18d0f448cb6f9"
+          ACTUAL="$(awk -F': ' '/Signer #1 certificate SHA-256 digest/ {print tolower($2); exit}' "$RUNNER_TEMP/apk-cert.txt" | tr -d ':')"
+          echo "APK signer SHA-256: $ACTUAL"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "::error::APK signer does not match the certificate on the currently installed app. Do not install this APK as an update."
+            exit 1
+          fi
+          echo "APK signing certificate matches the installed app."
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
