@@ -23,6 +23,7 @@ import java.util.Locale
 class MainActivity : Activity() {
     private val handler=Handler(Looper.getMainLooper())
     private lateinit var content:LinearLayout
+    private val tabViews=linkedMapOf<String,TextView>()
     private lateinit var store:HistoryStore
     private lateinit var prefs:android.content.SharedPreferences
     private var tab="Dashboard"
@@ -106,14 +107,41 @@ class MainActivity : Activity() {
         header.addView(brand,LinearLayout.LayoutParams(0,-2,1f));header.addView(txt("● LIVE",11f,0xFF34D399.toInt()));root.addView(header)
         val tabs=HorizontalScrollView(this).apply{isHorizontalScrollBarEnabled=false}
         val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;setPadding(dp(8),dp(6),dp(8),dp(6))}
+        tabViews.clear()
         listOf("Dashboard","Health","History","Tests","Settings").forEach { name ->
-            row.addView(TextView(this).apply{text=name;textSize=12f;gravity=Gravity.CENTER;setPadding(dp(13),dp(10),dp(13),dp(10))
-                setTextColor(if(tab==name)0xFF34D399.toInt() else 0xFF94A3B8.toInt())
-                setOnClickListener{tab=name;render(BatterySnapshot.read(this@MainActivity))}})
+            val item=TextView(this).apply{
+                text=name;textSize=12f;gravity=Gravity.CENTER
+                setPadding(dp(14),dp(10),dp(14),dp(10))
+                setOnClickListener{
+                    tab=name
+                    updateTabSelection()
+                    render(BatterySnapshot.read(this@MainActivity))
+                }
+            }
+            tabViews[name]=item
+            row.addView(item)
         }
         tabs.addView(row);root.addView(tabs)
+        updateTabSelection()
         val scroll=ScrollView(this).apply{isFillViewport=true;setPadding(dp(14),dp(8),dp(14),dp(24))}
         content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};scroll.addView(content);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f));setContentView(root)
+    }
+    private fun updateTabSelection(){
+        tabViews.forEach{(name,item)->
+            val selected=name==tab
+            item.setTextColor(if(selected)0xFF34D399.toInt() else 0xFF94A3B8.toInt())
+            item.background=android.graphics.drawable.GradientDrawable().apply{
+                cornerRadius=dp(12).toFloat()
+                if(selected){
+                    setColor(0xFF123329.toInt())
+                    setStroke(dp(1),0xFF10B981.toInt())
+                }else{
+                    setColor(0x00000000)
+                    setStroke(dp(1),0x00000000)
+                }
+            }
+            item.alpha=if(selected)1f else 0.82f
+        }
     }
     private fun render(s:BatterySnapshot) {
         if(!::content.isInitialized)return
@@ -239,8 +267,31 @@ class MainActivity : Activity() {
     private fun tests(s:BatterySnapshot) {
         content.addView(title("Battery observation test"))
         content.addView(txt("Measures real battery level and temperature. No artificial CPU/GPU stress is run.",12f,0xFF94A3B8.toInt()))
-        val choices=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
-        listOf(5,15,30).forEach{m->choices.addView(Button(this).apply{text="$m min";isEnabled=!testing;setOnClickListener{testMinutes=m;render(s)}},LinearLayout.LayoutParams(0,-2,1f))}
+        val choices=LinearLayout(this).apply{
+            orientation=LinearLayout.HORIZONTAL
+            setPadding(dp(5),dp(5),dp(5),dp(5))
+            background=android.graphics.drawable.GradientDrawable().apply{
+                setColor(0xFF0B0E14.toInt());cornerRadius=dp(14).toFloat()
+                setStroke(dp(1),0xFF273244.toInt())
+            }
+        }
+        listOf(5,15,30).forEach{m->
+            val selected=testMinutes==m
+            val option=TextView(this).apply{
+                text="$m min";textSize=13f;gravity=Gravity.CENTER
+                setPadding(dp(8),dp(12),dp(8),dp(12))
+                setTextColor(if(selected)0xFF34D399.toInt() else 0xFFCBD5E1.toInt())
+                background=android.graphics.drawable.GradientDrawable().apply{
+                    cornerRadius=dp(10).toFloat()
+                    setColor(if(selected)0xFF123329.toInt() else 0x00000000)
+                    if(selected)setStroke(dp(1),0xFF10B981.toInt())
+                }
+                alpha=if(testing)0.45f else 1f
+                isEnabled=!testing
+                setOnClickListener{testMinutes=m;render(s)}
+            }
+            choices.addView(option,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(4)})
+        }
         content.addView(choices,margin());content.addView(metric("Duration","$testMinutes minutes","Screen-on observation"),margin())
         if(testing){
             val sec=((testEnd-System.currentTimeMillis())/1000).coerceAtLeast(0)
