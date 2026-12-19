@@ -58,6 +58,8 @@ jobs:
       - name: Build debug APK
         run: gradle --no-daemon testDebugUnitTest assembleDebug
       - name: Verify APK update signing certificate
+        env:
+          EXPECTED: cff5ba5158cd9a590c013d04bd41951ee7158525e19a9909b11095c5c5098a80
         run: |
           set -euo pipefail
           BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
