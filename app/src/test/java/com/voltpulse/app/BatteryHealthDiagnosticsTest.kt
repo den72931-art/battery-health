@@ -5,9 +5,8 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class BatteryHealthDiagnosticsTest {
-    private fun samples(span: Int = 50): List<CapacitySample> {
-        val levels = listOf(30, 35, 40, 45, 50, 55, 60).filter { it <= 30 + span }
-        return levels.mapIndexed { index, level ->
+    private fun samples(): List<CapacitySample> =
+        (70 downTo 30 step 5).mapIndexed { index, level ->
             CapacitySample(
                 time = 1_000_000L + index * 10L * 60L * 1000L,
                 level = level,
@@ -16,17 +15,21 @@ class BatteryHealthDiagnosticsTest {
                 source = "Battery"
             )
         }
-    }
 
-    @Test fun estimatesCapacityFromValidDischargeSamples() {
+    @Test fun estimatesCapacityFromConsistentDischargeSamples() {
         val result = BatteryHealthDiagnostics.estimateFullChargeCapacity(samples())
         assertEquals(4_000_000L, result?.fullChargeCapacityUah)
-        assertEquals(30, result?.socSpanPercent)
-        assertEquals(7, result?.sampleCount)
+        assertEquals(40, result?.socSpanPercent)
+        assertEquals(9, result?.sampleCount)
     }
 
     @Test fun rejectsInsufficientSocSpan() {
-        assertNull(BatteryHealthDiagnostics.estimateFullChargeCapacity(samples(20)))
+        val short = samples().map { it.copy(level = it.level.coerceAtMost(55)) }
+        assertNull(BatteryHealthDiagnostics.estimateFullChargeCapacity(short))
+    }
+
+    @Test fun rejectsFewerThanEightDistinctSocSamples() {
+        assertNull(BatteryHealthDiagnostics.estimateFullChargeCapacity(samples().take(7)))
     }
 
     @Test fun rejectsMissingChargeCounter() {
@@ -40,7 +43,28 @@ class BatteryHealthDiagnosticsTest {
     }
 
     @Test fun rejectsTooShortTestWindow() {
-        val invalid = samples().map { it.copy(time = 1_000_000L + (it.time % 7) * 1000L) }
+        val invalid = samples().map { it.copy(time = 1_000_000L + (it.time % 9) * 1000L) }
+        assertNull(BatteryHealthDiagnostics.estimateFullChargeCapacity(invalid))
+    }
+
+    @Test fun rejectsSocRisingDuringDischarge() {
+        val invalid = samples().mapIndexed { index, sample ->
+            if (index == 4) sample.copy(level = sample.level + 8) else sample
+        }
+        assertNull(BatteryHealthDiagnostics.estimateFullChargeCapacity(invalid))
+    }
+
+    @Test fun rejectsNonMonotonicChargeCounter() {
+        val invalid = samples().mapIndexed { index, sample ->
+            if (index == 4) sample.copy(chargeCounterUah = 100_000) else sample
+        }
+        assertNull(BatteryHealthDiagnostics.estimateFullChargeCapacity(invalid))
+    }
+
+    @Test fun rejectsOutlierHeavyChargeCounterData() {
+        val invalid = samples().mapIndexed { index, sample ->
+            if (index == 4) sample.copy(chargeCounterUah = 7_000_000) else sample
+        }
         assertNull(BatteryHealthDiagnostics.estimateFullChargeCapacity(invalid))
     }
 
@@ -56,7 +80,7 @@ class BatteryHealthDiagnosticsTest {
             inside.last().time
         )
         assertEquals(4_000_000L, result?.fullChargeCapacityUah)
-        assertEquals(7, result?.sampleCount)
+        assertEquals(9, result?.sampleCount)
     }
 
     @Test fun rejectsInvalidCapacityTestWindow() {
