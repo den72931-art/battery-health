@@ -41,6 +41,13 @@ jobs:
           echo "$VOLTPULSE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
           test -s "$KEYSTORE"
           keytool -list -keystore "$KEYSTORE" -storepass "$VOLTPULSE_KEYSTORE_PASSWORD" -alias "$VOLTPULSE_KEY_ALIAS" >/dev/null
+          EXPECTED="cff5ba5158cd9a590c013d04bd41951ee7158525e19a9909b11095c5c5098a80"
+          KEYSTORE_CERT="$(keytool -list -v -keystore "$KEYSTORE" -storepass "$VOLTPULSE_KEYSTORE_PASSWORD" -alias "$VOLTPULSE_KEY_ALIAS" | sed -n 's/^[[:space:]]*SHA256: //p' | head -n 1 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          echo "Decoded keystore certificate SHA-256: $KEYSTORE_CERT"
+          if [ "$KEYSTORE_CERT" != "$EXPECTED" ]; then
+            echo "::error::The uploaded GitHub keystore secret is not the selected PC keystore. Recheck VOLTPULSE_KEYSTORE_BASE64."
+            exit 1
+          fi
           {
             echo "VOLTPULSE_KEYSTORE_FILE=$KEYSTORE"
             echo "VOLTPULSE_KEYSTORE_PASSWORD=$VOLTPULSE_KEYSTORE_PASSWORD"
@@ -55,8 +62,7 @@ jobs:
           set -euo pipefail
           BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
           "$BUILD_TOOLS/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | tee "$RUNNER_TEMP/apk-cert.txt"
-          EXPECTED="cff5ba5158cd9a590c013d04bd41951ee7158525e19a9909b11095c5c5098a80"
-          ACTUAL="$(awk -F': ' '/certificate SHA-256 digest:/ {print tolower($2); exit}' "$RUNNER_TEMP/apk-cert.txt" | tr -d ':')"
+          ACTUAL="$(sed -nE 's/.*certificate SHA-256 digest: ([0-9A-Fa-f:]+).*/\1/p' "$RUNNER_TEMP/apk-cert.txt" | head -n 1 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
           echo "APK signer SHA-256: $ACTUAL"
           if [ "$ACTUAL" != "$EXPECTED" ]; then
             echo "::error::APK signer does not match the newly selected VoltPulse signing certificate. Refusing to upload."
