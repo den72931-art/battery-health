@@ -163,7 +163,7 @@ class MainActivity : Activity() {
         b.addView(metric("Power",s.powerW?.let{"%.2f W".format(it)} ?: "Unavailable","Calculated current × voltage"))
         grid.addView(a);grid.addView(b);content.addView(grid,margin())
         content.addView(metric("Technology",s.technology ?: "Unavailable","Device-reported chemistry"),margin())
-        content.addView(metric("Android health flag",s.health,"System-reported condition only; not a measured health score"),margin())
+        content.addView(metric("Android-reported fault flag",if(s.health=="Good") "No fault reported" else s.health,"System status only; not a battery-health test or rating"),margin())
         content.addView(metric("Charge counter",s.chargeCounterUah?.let{"%.0f mAh".format(it/1000.0)} ?: "Unavailable","Not full-charge capacity"),margin())
         val trend=recentRate(s)
         if(s.status=="Charging"){
@@ -214,7 +214,7 @@ class MainActivity : Activity() {
             else -> "Unavailable — needs BMS data or a completed capacity test"
         }
         val healthPercent=BatteryHealthDiagnostics.healthPercent(hardware.designCapacityUah,fullCapacity)
-        content.addView(metric("System health flag",s.health,"Android condition flag only; not a battery-health percentage"),margin())
+        content.addView(metric("Android-reported fault flag",if(s.health=="Good") "No fault reported" else s.health,"System status only; not a battery-health test or rating"),margin())
         content.addView(metric("Design capacity",hardware.designCapacityUah?.let{"%.0f mAh".format(it/1000.0)} ?: "Unavailable","Only from readable device BMS/kernel data"),margin())
         content.addView(metric("Full-charge capacity",fullCapacity?.let{"%.0f mAh".format(it/1000.0)} ?: "Unavailable",fullSource),margin())
         val healthLabel=if(hardware.fullChargeCapacityUah!=null) "Capacity ratio (BMS)" else if(estimate!=null) "Capacity ratio (estimate)" else "Capacity health"
@@ -226,7 +226,7 @@ class MainActivity : Activity() {
             else -> "Unavailable • insufficient device data"
         }
         content.addView(metric("Measurement confidence",confidence,"Identifies the source; estimates are not factory calibration"),margin())
-        content.addView(txt("No green Good/Excellent rating is generated from Android's health flag. A test estimate is not a hardware reading and can vary with gauge accuracy, temperature and device load.",11f,0xFF94A3B8.toInt()))
+        content.addView(txt("No Good/Best rating is shown without a valid capacity measurement. Passing the data checks does not prove laboratory accuracy; results can vary with gauge calibration, temperature and device load.",11f,0xFF94A3B8.toInt()))
         if(hardware.readableNodes.isNotEmpty()) content.addView(txt("Readable battery data nodes: "+hardware.readableNodes.size,10f,0xFF64748B.toInt()))
     }
     private fun history() {
@@ -347,9 +347,9 @@ class MainActivity : Activity() {
         if(savedStart>0L && savedEnd>savedStart && !capacityActive){
             val result=BatteryHealthDiagnostics.estimateFullChargeCapacity(store.samplesSince(savedStart),savedStart,savedEnd)
             content.addView(metric("Estimated full-charge capacity",result?.let{"%.0f mAh".format(it.fullChargeCapacityUah/1000.0)} ?: "Insufficient reliable data",
-                result?.let{"Estimate from ${it.sampleCount} samples across ${it.socSpanPercent}% battery range"} ?: "Needs 6+ valid samples, 30%+ discharge and at least 30 minutes with charge-counter data"),margin())
+                result?.let{"Estimate from ${it.sampleCount} samples across ${it.socSpanPercent}% battery range"} ?: "Needs 8+ distinct valid samples, 30%+ discharge and at least 30 minutes with charge-counter data"),margin())
         }else{
-            content.addView(metric("Capacity test requirements","30%+ discharge • 6+ samples • 30+ minutes","Charge-counter readings must be available while unplugged and discharging"),margin())
+            content.addView(metric("Capacity test requirements","30%+ discharge • 8+ distinct samples • 30+ minutes","Charge-counter readings must be available while unplugged and discharging"),margin())
         }
         content.addView(metric("Device BMS full-charge capacity",hardware.fullChargeCapacityUah?.let{"%.0f mAh".format(it/1000.0)} ?: "Unavailable","Direct hardware value, if Android permits access"),margin())
         content.addView(txt("For reliable sampling, keep Background monitoring enabled if the phone will be locked. Otherwise keep VoltPulse open. Do not deliberately overheat or fully drain the battery.",10f,0xFF94A3B8.toInt()))
