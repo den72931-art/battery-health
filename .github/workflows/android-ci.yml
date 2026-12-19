@@ -41,7 +41,12 @@ jobs:
           echo "$VOLTPULSE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
           test -s "$KEYSTORE"
           keytool -list -keystore "$KEYSTORE" -storepass "$VOLTPULSE_KEYSTORE_PASSWORD" -alias "$VOLTPULSE_KEY_ALIAS" >/dev/null
-          echo "VOLTPULSE_KEYSTORE_FILE=$KEYSTORE" >> "$GITHUB_ENV"
+          {
+            echo "VOLTPULSE_KEYSTORE_FILE=$KEYSTORE"
+            echo "VOLTPULSE_KEYSTORE_PASSWORD=$VOLTPULSE_KEYSTORE_PASSWORD"
+            echo "VOLTPULSE_KEY_ALIAS=$VOLTPULSE_KEY_ALIAS"
+            echo "VOLTPULSE_KEY_PASSWORD=$VOLTPULSE_KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
           echo "Stable signing key and alias validated."
       - name: Build debug APK
         run: gradle --no-daemon testDebugUnitTest assembleDebug
