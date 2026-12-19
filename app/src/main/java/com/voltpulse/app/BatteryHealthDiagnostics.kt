@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import java.io.File
+import kotlin.math.sqrt
 
 data class HardwareBatteryMetrics(
     val designCapacityUah: Long?,
@@ -43,8 +44,8 @@ object BatteryHealthDiagnostics {
             }
         }
         dirs.forEach { dir ->
-            names.forEach { name ->
-                if (found.containsKey(name)) return@forEach
+            names.forEach nameLoop@{ name ->
+                if (found.containsKey(name)) return@nameLoop
                 val node = File(dir, name)
                 val value = runCatching { node.readText().trim().toLong() }.getOrNull()
                 if (value != null && (value > 0L || (name == "cycle_count" && value >= 0L))) {
@@ -68,36 +69,68 @@ object BatteryHealthDiagnostics {
         )
     }
 
+    /**
+     * Conservative discharge-only estimate. It deliberately returns null when the
+     * device's charge-counter/SOC samples are sparse, contradictory, or non-linear.
+     * Passing these checks is a data-quality gate, not a laboratory accuracy claim.
+     */
     fun estimateFullChargeCapacity(samples: List<CapacitySample>): CapacityEstimate? {
         val valid = samples.asSequence()
             .filter { it.status == "Discharging" && it.source == "Battery" }
-            .filter { it.level in 1..100 && (it.chargeCounterUah ?: 0) > 0 }
-            .distinctBy { it.level }
-            .sortedBy { it.level }
+            .filter { it.time > 0L && it.level in 1..100 && (it.chargeCounterUah ?: 0) > 0 }
+            .distinctBy { it.time }
+            .sortedBy { it.time }
             .toList()
-        if (valid.size < 6) return null
-        val low = valid.first()
-        val high = valid.last()
-        val span = high.level - low.level
-        if (span < 30) return null
-        if ((valid.maxOf { it.time } - valid.minOf { it.time }) < 30L * 60L * 1000L) return null
 
-        // Fit charge-counter (uAh) against state-of-charge (%) to reduce single-sample noise.
-        val meanX = valid.map { it.level.toDouble() }.average()
-        val meanY = valid.map { it.chargeCounterUah!!.toDouble() }.average()
+        if (valid.size < MIN_SAMPLE_COUNT) return null
+        if (valid.last().time - valid.first().time < MIN_TEST_DURATION_MS) return null
+
+        // During a discharge test, SOC must not materially rise. A one-point
+        // gauge fluctuation is tolerated; larger reversals invalidate the run.
+        if (valid.zipWithNext().any { (a, b) -> b.level > a.level + 1 }) return null
+
+        val span = valid.maxOf { it.level } - valid.minOf { it.level }
+        if (span < MIN_SOC_SPAN_PERCENT) return null
+
+        // Collapse repeated SOC readings using the median counter value, so a
+        // burst of samples at one percentage cannot dominate the fit.
+        val points = valid.groupBy { it.level }.map { (level, group) ->
+            level to median(group.map { it.chargeCounterUah!!.toDouble() })
+        }.sortedBy { it.first }
+        if (points.size < MIN_SAMPLE_COUNT) return null
+
+        // Remaining charge must increase with SOC. Reject gauge jumps/recalibration
+        // instead of turning them into a misleading capacity estimate.
+        if (points.zipWithNext().any { (a, b) -> b.second < a.second * 0.97 }) return null
+
+        val meanX = points.map { it.first.toDouble() }.average()
+        val meanY = points.map { it.second }.average()
         var numerator = 0.0
         var denominator = 0.0
-        valid.forEach {
-            val dx = it.level - meanX
-            numerator += dx * (it.chargeCounterUah!! - meanY)
+        points.forEach { (level, counter) ->
+            val dx = level - meanX
+            numerator += dx * (counter - meanY)
             denominator += dx * dx
         }
         if (denominator <= 0.0) return null
-        val capacity = numerator / denominator * 100.0
-        val observedDelta = high.chargeCounterUah!!.toLong() - low.chargeCounterUah!!.toLong()
-        if (observedDelta <= 0L || !capacity.isFinite()) return null
-        if (capacity !in 100_000.0..30_000_000.0) return null
-        return CapacityEstimate(capacity.toLong(), span, valid.size)
+        val slope = numerator / denominator
+        val capacity = slope * 100.0
+        if (!capacity.isFinite() || capacity !in MIN_CAPACITY_UAH..MAX_CAPACITY_UAH) return null
+
+        val intercept = meanY - slope * meanX
+        val totalSquares = points.sumOf { (_, y) -> (y - meanY) * (y - meanY) }
+        val residualSquares = points.sumOf { (x, y) ->
+            val residual = y - (slope * x + intercept)
+            residual * residual
+        }
+        if (totalSquares <= 0.0) return null
+        val rSquared = 1.0 - residualSquares / totalSquares
+        val rmse = sqrt(residualSquares / points.size)
+        // Require a tight, near-linear relationship. This rejects poor fuel-gauge
+        // counters and outlier-heavy runs rather than presenting false precision.
+        if (rSquared < MIN_R_SQUARED || rmse > capacity * MAX_RELATIVE_RMSE) return null
+
+        return CapacityEstimate(capacity.toLong(), span, points.size)
     }
 
     fun estimateFullChargeCapacity(samples: List<CapacitySample>, startTime: Long, endTime: Long): CapacityEstimate? {
@@ -111,4 +144,18 @@ object BatteryHealthDiagnostics {
         return ((fullChargeCapacityUah.toDouble() / designCapacityUah) * 100.0)
             .takeIf { it in 1.0..100.0 }?.toInt()
     }
+
+    private fun median(values: List<Double>): Double {
+        val sorted = values.sorted()
+        val middle = sorted.size / 2
+        return if (sorted.size % 2 == 0) (sorted[middle - 1] + sorted[middle]) / 2.0 else sorted[middle]
+    }
+
+    private const val MIN_SAMPLE_COUNT = 8
+    private const val MIN_SOC_SPAN_PERCENT = 30
+    private const val MIN_TEST_DURATION_MS = 30L * 60L * 1000L
+    private const val MIN_CAPACITY_UAH = 100_000.0
+    private const val MAX_CAPACITY_UAH = 30_000_000.0
+    private const val MIN_R_SQUARED = 0.98
+    private const val MAX_RELATIVE_RMSE = 0.025
 }
