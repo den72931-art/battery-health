@@ -67,16 +67,16 @@ class HistoryStore(context:Context):SQLiteOpenHelper(context,"voltpulse_history.
   var skipped=0
   data class SampleKey(val time:Long,val level:Int,val temp:Double?,val voltage:Int?,val current:Double?,val status:String?,val source:String?,val charge:Int?,val screenOn:Boolean?)
   data class SessionKey(val start:Long,val end:Long?,val startLevel:Int,val endLevel:Int?,val type:String)
-  val sampleKeys=mutableSetOf<SampleKey>()
-  db.rawQuery("SELECT time,level,temp,voltage,current,status,source,charge_counter,screen_on FROM samples",null).use{c->
-   while(c.moveToNext()) sampleKeys+=SampleKey(c.getLong(0),c.getInt(1),if(c.isNull(2))null else c.getDouble(2),if(c.isNull(3))null else c.getInt(3),if(c.isNull(4))null else c.getDouble(4),if(c.isNull(5))null else c.getString(5),if(c.isNull(6))null else c.getString(6),if(c.isNull(7))null else c.getInt(7),if(c.isNull(8))null else c.getInt(8)==1)
-  }
-  val sessionKeys=mutableSetOf<SessionKey>()
-  db.rawQuery("SELECT start_time,end_time,start_level,end_level,session_type FROM sessions",null).use{c->
-   while(c.moveToNext()) sessionKeys+=SessionKey(c.getLong(0),if(c.isNull(1))null else c.getLong(1),c.getInt(2),if(c.isNull(3))null else c.getInt(3),c.getString(4))
-  }
   db.beginTransaction()
   try {
+   val sampleKeys=mutableSetOf<SampleKey>()
+   db.rawQuery("SELECT time,level,temp,voltage,current,status,source,charge_counter,screen_on FROM samples",null).use{c->
+    while(c.moveToNext()) sampleKeys+=SampleKey(c.getLong(0),c.getInt(1),if(c.isNull(2))null else c.getDouble(2),if(c.isNull(3))null else c.getInt(3),if(c.isNull(4))null else c.getDouble(4),if(c.isNull(5))null else c.getString(5),if(c.isNull(6))null else c.getString(6),if(c.isNull(7))null else c.getInt(7),if(c.isNull(8))null else c.getInt(8)==1)
+   }
+   val sessionKeys=mutableSetOf<SessionKey>()
+   db.rawQuery("SELECT start_time,end_time,start_level,end_level,session_type FROM sessions",null).use{c->
+    while(c.moveToNext()) sessionKeys+=SessionKey(c.getLong(0),if(c.isNull(1))null else c.getLong(1),c.getInt(2),if(c.isNull(3))null else c.getInt(3),c.getString(4))
+   }
    parsed.samples.forEach { p ->
     val key=SampleKey(p.time,p.level,p.temperatureC,p.voltageMv,p.currentMa,p.status,p.source,p.chargeCounterUah,p.screenOn)
     if(sampleKeys.add(key)) {
