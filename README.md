@@ -5,7 +5,7 @@ Native Kotlin Android battery diagnostics app (Android 8.0+).
 - Live battery level, status, source, voltage, temperature, chemistry, current and calculated power where exposed by hardware.
 - Battery health diagnostics distinguish the Android health-state flag from a measured health percentage. Design capacity, BMS full-charge capacity and hardware cycle count are shown only when readable from device telemetry.
 - Guided manual battery-health measurement lets the user enter the battery's rated design capacity and estimate full-charge capacity from real discharge/charge-counter samples; it requires at least eight distinct SOC samples, a 30-percentage-point discharge and a 30-minute window; it never substitutes a remaining-charge counter for full-charge capacity.
-- Local SQLite history, 24-hour chart, charging and discharging session durations, measured percentage-per-hour and charge-counter mAh-per-hour rates, temperature summaries and CSV export.
+- Local SQLite history, 24-hour chart, charging and discharging session durations, measured percentage-per-hour and charge-counter mAh-per-hour rates, temperature summaries and CSV export and import with validation, transactional writes, and exact-duplicate skipping.
 - Screen-on versus screen-off discharge-rate comparison, based on recorded screen state and real discharging samples.
 - Configurable charge-target, low-battery and overheating notifications.
 - 5/15/30-minute screen-on battery observation test (not a synthetic CPU/GPU benchmark).
@@ -18,13 +18,13 @@ Native Kotlin Android battery diagnostics app (Android 8.0+).
 
 ## Installing app updates without uninstalling
 - The Android application ID is permanently `com.voltpulse.app`; do not change it for normal updates.
-- Every update must increase `versionCode` and keep the same signing key. The current app version is `0.8.0` (versionCode 10).
+- Every update must increase `versionCode` and keep the same signing key. The current app version is `0.8.1` (versionCode 11).
 - GitHub Actions requires the four `VOLTPULSE_*` repository Actions secrets and fails rather than creating an APK with a temporary key.
 - Create one long-lived Android upload keystore and store its Base64 contents as `VOLTPULSE_KEYSTORE_BASE64`, plus `VOLTPULSE_KEYSTORE_PASSWORD`, `VOLTPULSE_KEY_ALIAS`, and `VOLTPULSE_KEY_PASSWORD` in GitHub repository Actions secrets. Never commit or share the keystore or passwords.
 - Keep the keystore backed up securely. Losing it prevents signing compatible updates to installations signed with that key.
 - Android installs a compatible signed APK over the existing app. The app's SQLite database and preferences remain in place during a normal package update; do not uninstall to update.
 
-## Background monitoring
+## History backup and restore\n- In **History**, use **Export history as CSV** to save a backup and **Import history from CSV** to restore it after reinstalling.\n- Import is additive: existing records are not deleted. Exact matching samples and sessions are skipped to prevent duplicate restores.\n- The importer validates the complete file before writing and commits the restore in one SQLite transaction. Files larger than 20 MB are rejected.\n- Current exports preserve session end timestamps. Older VoltPulse CSV exports remain importable, but their format did not contain session end timestamps, so those older session records restore without an end time.\n- Keep the CSV backup in a location outside the app's private storage before uninstalling or clearing app data.\n\n## Background monitoring
 Enable **Settings → Background monitoring** to keep sampling after leaving the app. Android displays an ongoing notification while the service is active. The service can still be stopped by system or manufacturer battery-management policies; continuous operation is not guaranteed on every device. Disable the setting to stop it.
 
 The foreground service uses Android's `specialUse` foreground-service type for user-enabled battery diagnostics. Distribution through Google Play may require the applicable foreground-service declaration and review.
