@@ -4,7 +4,7 @@ Native Kotlin Android battery diagnostics app (Android 8.0+).
 ## Implemented
 - Live battery level, status, source, voltage, temperature, chemistry, current and calculated power where exposed by hardware.
 - Battery health diagnostics distinguish the Android health-state flag from a measured health percentage. Design capacity, BMS full-charge capacity and hardware cycle count are shown only when readable from device telemetry.
-- Full-charge capacity observation test estimates capacity only from real charge-counter samples over at least a 30-percentage-point discharge with at least six valid samples; it never substitutes a remaining-charge counter for full-charge capacity.
+- Guided manual battery-health measurement lets the user enter the battery's rated design capacity and estimate full-charge capacity from real discharge/charge-counter samples; it requires at least eight distinct SOC samples, a 30-percentage-point discharge and a 30-minute window; it never substitutes a remaining-charge counter for full-charge capacity.
 - Local SQLite history, 24-hour chart, charging and discharging session durations, measured percentage-per-hour and charge-counter mAh-per-hour rates, temperature summaries and CSV export.
 - Screen-on versus screen-off discharge-rate comparison, based on recorded screen state and real discharging samples.
 - Configurable charge-target, low-battery and overheating notifications.
