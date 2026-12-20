@@ -32,7 +32,7 @@ class HistoryStore(context:Context):SQLiteOpenHelper(context,"voltpulse_history.
  }
  @Synchronized fun syncSession(time:Long,level:Int?,type:String?){
   val db=writableDatabase
-  val active=db.rawQuery("SELECT id,session_type FROM sessions WHERE end_time IS NULL ORDER BY id DESC LIMIT 1",null).use{cur->
+  val active=db.rawQuery("SELECT id,session_type FROM sessions WHERE end_time IS NULL AND end_level IS NULL ORDER BY id DESC LIMIT 1",null).use{cur->
    if(cur.moveToFirst()) Pair(cur.getLong(0),cur.getString(1)) else null
   }
   if(active?.second==type && type!=null)return
