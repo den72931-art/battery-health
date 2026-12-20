@@ -9,20 +9,24 @@ object HistoryCsvCodec {
     private val header = listOf(
         "type", "timestamp", "start_level", "end_level", "temperature_c",
         "voltage_mv", "current_ma", "status", "power_source",
-        "charge_counter_uah", "screen_on", "session_type"
+        "charge_counter_uah", "screen_on", "session_type", "end_timestamp"
     )
+    private val legacyHeader = header.dropLast(1)
 
     fun parse(csv: String): HistoryCsvImport {
         require(csv.isNotBlank()) { "The selected CSV file is empty." }
         val rows = parseRows(csv)
-        require(rows.isNotEmpty() && rows.first() == header) {
+        val hasEndTimestamp = rows.isNotEmpty() && rows.first() == header
+        require(hasEndTimestamp || (rows.isNotEmpty() && rows.first() == legacyHeader)) {
             "This is not a supported VoltPulse history CSV file."
         }
         val samples = mutableListOf<HistoryPoint>()
         val sessions = mutableListOf<ChargeSession>()
         rows.drop(1).forEachIndexed { index, row ->
             if (row.size == 1 && row[0].isBlank()) return@forEachIndexed
-            require(row.size == header.size) { "Invalid CSV row ${index + 2}: expected 12 columns." }
+            require(row.size == if (hasEndTimestamp) header.size else legacyHeader.size) {
+                "Invalid CSV row ${index + 2}: unexpected column count."
+            }
             when (row[0]) {
                 "sample" -> {
                     val time = row[1].toLongOrNull()
@@ -52,13 +56,14 @@ object HistoryCsvCodec {
                         ?: error("Invalid session start level on CSV row ${index + 2}.")
                     val endLevel = row[3].toIntOrNull()
                     val type = row[11]
-                    require(start > 0L && startLevel in 0..100 && (endLevel == null || endLevel in 0..100)) {
+                    val endTime = if (hasEndTimestamp) row[12].toLongOrNull() else null
+                    require(start > 0L && (endTime == null || endTime >= start) && startLevel in 0..100 && (endLevel == null || endLevel in 0..100)) {
                         "Out-of-range session on CSV row ${index + 2}."
                     }
                     require(type == "Charging" || type == "Discharging") {
                         "Invalid session type on CSV row ${index + 2}."
                     }
-                    sessions += ChargeSession(start, null, startLevel, endLevel, type)
+                    sessions += ChargeSession(start, endTime, startLevel, endLevel, type)
                 }
                 else -> error("Unknown record type on CSV row ${index + 2}.")
             }
