@@ -56,7 +56,8 @@ object HistoryCsvCodec {
                         ?: error("Invalid session start level on CSV row ${index + 2}.")
                     val endLevel = row[3].toIntOrNull()
                     val type = row[11]
-                    val endTime = if (!hasEndTimestamp || row[12].isBlank()) null else row[12].toLongOrNull()\n                        ?: error("Invalid session end timestamp on CSV row ${index + 2}.")
+                    val endTime = if (!hasEndTimestamp || row[12].isBlank()) null else row[12].toLongOrNull()
+                        ?: error("Invalid session end timestamp on CSV row ${index + 2}.")
                     require(start > 0L && (endTime == null || endTime >= start) && startLevel in 0..100 && (endLevel == null || endLevel in 0..100)) {
                         "Out-of-range session on CSV row ${index + 2}."
                     }
