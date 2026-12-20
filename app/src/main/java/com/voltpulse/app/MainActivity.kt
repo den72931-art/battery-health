@@ -25,7 +25,8 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.widget.*
-import java.io.ByteArrayOutputStream\nimport java.text.DateFormat
+import java.io.ByteArrayOutputStream
+import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 
@@ -353,7 +354,9 @@ class MainActivity : ComponentActivity() {
             val temp=m.averageTemperatureC?.let{" • avg %.1f °C".format(it)} ?: ""
             content.addView(metric("${session.type} • $duration",levelText,"$endLabel • $rateLabel: $rate$mah$temp • ${m.sampleCount} samples"),margin())
         }
-        content.addView(action("Export history as CSV"){exportCsv()},margin())\n        content.addView(action("Import history from CSV"){importCsv()},margin())\n        content.addView(txt("Import adds records to this phone. Existing matching records are skipped; current history is never erased.",10f,0xFF94A3B8.toInt()))
+        content.addView(action("Export history as CSV"){exportCsv()},margin())
+        content.addView(action("Import history from CSV"){importCsv()},margin())
+        content.addView(txt("Import adds records to this phone. Existing matching records are skipped; current history is never erased.",10f,0xFF94A3B8.toInt()))
         content.addView(txt("Rates are calculated from recorded device readings, not estimated from charger labels. Gaps, small level changes or missing charge-counter data are reported as insufficient.",10f,0xFF64748B.toInt()))
         content.addView(txt("Up to 30 days of local samples are retained.",10f,0xFF64748B.toInt()))
     }
