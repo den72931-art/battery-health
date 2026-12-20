@@ -10,7 +10,6 @@ import com.voltpulse.app.ui.BatteryUiState
 import com.voltpulse.app.ui.BatteryViewModel
 import kotlinx.coroutines.launch
 import android.Manifest
-import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
