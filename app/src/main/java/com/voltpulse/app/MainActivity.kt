@@ -640,9 +640,7 @@ class MainActivity : ComponentActivity() {
                 tile.addView(txt(style.description, 10f, 0xFF94A3B8.toInt()))
                 tile.setOnClickListener {
                     prefs.edit().putString("charging_animation_style", style.name).apply()
-                    preview.stop()
-                    thumb.stop()
-                    settings()
+                    renderState(uiState)
                 }
                 row.addView(tile, LinearLayout.LayoutParams(0, -2, 1f).apply {
                     if (row.childCount == 0) rightMargin = dp(6) else leftMargin = dp(6)
