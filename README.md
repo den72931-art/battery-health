@@ -24,7 +24,14 @@ Native Kotlin Android battery diagnostics app (Android 8.0+).
 - Keep the keystore backed up securely. Losing it prevents signing compatible updates to installations signed with that key.
 - Android installs a compatible signed APK over the existing app. The app's SQLite database and preferences remain in place during a normal package update; do not uninstall to update.
 
-## History backup and restore\n- In **History**, use **Export history as CSV** to save a backup and **Import history from CSV** to restore it after reinstalling.\n- Import is additive: existing records are not deleted. Exact matching samples and sessions are skipped to prevent duplicate restores.\n- The importer validates the complete file before writing and commits the restore in one SQLite transaction. Files larger than 20 MB are rejected.\n- Current exports preserve session end timestamps. Older VoltPulse CSV exports remain importable, but their format did not contain session end timestamps, so those older session records restore without an end time.\n- Keep the CSV backup in a location outside the app's private storage before uninstalling or clearing app data.\n\n## Background monitoring
+## History backup and restore
+- In **History**, use **Export history as CSV** to save a backup and **Import history from CSV** to restore it after reinstalling.
+- Import is additive: existing records are not deleted. Exact matching samples and sessions are skipped to prevent duplicate restores.
+- The importer validates the complete file before writing and commits the restore in one SQLite transaction. Files larger than 20 MB are rejected.
+- Current exports preserve session end timestamps. Older VoltPulse CSV exports remain importable, but their format did not contain session end timestamps, so those older session records restore without an end time.
+- Keep the CSV backup in a location outside the app's private storage before uninstalling or clearing app data.
+
+## Background monitoring
 Enable **Settings → Background monitoring** to keep sampling after leaving the app. Android displays an ongoing notification while the service is active. The service can still be stopped by system or manufacturer battery-management policies; continuous operation is not guaranteed on every device. Disable the setting to stop it.
 
 The foreground service uses Android's `specialUse` foreground-service type for user-enabled battery diagnostics. Distribution through Google Play may require the applicable foreground-service declaration and review.
