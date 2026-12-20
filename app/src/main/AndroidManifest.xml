@@ -10,7 +10,7 @@
   <receiver android:name=".ChargingAnimationReceiver" android:enabled="true" android:exported="false">
    <intent-filter><action android:name="android.intent.action.ACTION_POWER_CONNECTED"/></intent-filter>
   </receiver>
-  <activity android:name=".ChargingAnimationActivity" android:exported="false" android:excludeFromRecents="true"/>
+  <activity android:name=".ChargingAnimationActivity" android:exported="false" android:excludeFromRecents="true" android:showWhenLocked="true" android:turnScreenOn="true" android:screenOrientation="portrait"/>
   <activity android:name=".MainActivity" android:configChanges="orientation|screenSize" android:exported="true">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
   </activity>
