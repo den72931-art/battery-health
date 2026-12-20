@@ -96,7 +96,7 @@ class HistoryStore(context:Context):SQLiteOpenHelper(context,"voltpulse_history.
   return HistoryImportResult(importedSamples,importedSessions,skipped)
  }
  fun exportCsv():String{
-  val b=StringBuilder("type,timestamp,start_level,end_level,temperature_c,voltage_mv,current_ma,status,power_source,charge_counter_uah,screen_on,session_type,end_timestamp\\n")
+  val b=StringBuilder("type,timestamp,start_level,end_level,temperature_c,voltage_mv,current_ma,status,power_source,charge_counter_uah,screen_on,session_type,end_timestamp\n")
   readableDatabase.rawQuery("SELECT time,level,temp,voltage,current,status,source,charge_counter,screen_on FROM samples ORDER BY time",null).use{c->
    while(c.moveToNext())b.append("sample,").append(c.getLong(0)).append(',').append(c.getInt(1)).append(",,")
     .append(if(c.isNull(2))"" else c.getDouble(2)).append(',')
@@ -105,13 +105,13 @@ class HistoryStore(context:Context):SQLiteOpenHelper(context,"voltpulse_history.
     .append(quote(if(c.isNull(5))null else c.getString(5))).append(',')
     .append(quote(if(c.isNull(6))null else c.getString(6))).append(',')
     .append(if(c.isNull(7))"" else c.getInt(7)).append(',')
-    .append(if(c.isNull(8))"" else if(c.getInt(8)==1)"screen_on" else "screen_off").append(",,\\n")
+    .append(if(c.isNull(8))"" else if(c.getInt(8)==1)"screen_on" else "screen_off").append(",,\n")
   }
   readableDatabase.rawQuery("SELECT start_time,end_time,start_level,end_level,session_type FROM sessions ORDER BY start_time",null).use{c->
    while(c.moveToNext())b.append("session,").append(c.getLong(0)).append(',').append(c.getInt(2)).append(',')
     .append(if(c.isNull(3))"" else c.getInt(3)).append(",,,,,,,,")
     .append(quote(c.getString(4))).append(',')
-    .append(if(c.isNull(1))"" else c.getLong(1)).append('\\n')
+    .append(if(c.isNull(1))"" else c.getLong(1)).append('\n')
   }
   return b.toString()
  }
