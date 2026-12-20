@@ -56,8 +56,22 @@ class ChargingAnimationActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = 0xFF05070A.toInt()
         window.navigationBarColor = 0xFF05070A.toInt()
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else {
+            @Suppress("DEPRECATION")
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
+        }
+        window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY)
         val prefs = getSharedPreferences("volt_pulse_settings", MODE_PRIVATE)
-        val style = ChargingAnimationStyle.fromName(prefs.getString("charging_animation_style", null))
+        val style = intent.getStringExtra("preview_style")?.let { ChargingAnimationStyle.fromName(it) }
+            ?: ChargingAnimationStyle.fromName(prefs.getString("charging_animation_style", null))
+        val previewMode = intent.getBooleanExtra("preview_mode", false)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -65,7 +79,7 @@ class ChargingAnimationActivity : Activity() {
             setBackgroundColor(0xFF05070A.toInt())
         }
         root.addView(TextView(this).apply {
-            text = "VOLTPULSE • CHARGING"
+            text = if (previewMode) "VOLTPULSE • ANIMATION PREVIEW" else "VOLTPULSE • CHARGING"
             textSize = 12f
             letterSpacing = 0.18f
             setTextColor(0xFF94A3B8.toInt())
@@ -81,7 +95,7 @@ class ChargingAnimationActivity : Activity() {
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         }
         statusLabel = TextView(this).apply {
-            text = "Connect charger to begin"
+            text = if (previewMode) "Live preview • real battery level" else "Connect charger to begin"
             textSize = 14f
             setTextColor(0xFF34D399.toInt())
             gravity = Gravity.CENTER
