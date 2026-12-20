@@ -17,7 +17,7 @@ Native Kotlin Android battery diagnostics app (Android 8.0+).
 
 ## Installing app updates without uninstalling
 - The Android application ID is permanently `com.voltpulse.app`; do not change it for normal updates.
-- Every update must increase `versionCode` and keep the same signing key. The current app version is `0.7.1` (versionCode 9).
+- Every update must increase `versionCode` and keep the same signing key. The current app version is `0.7.1` (versionCode 10).
 - GitHub Actions requires the four `VOLTPULSE_*` repository Actions secrets and fails rather than creating an APK with a temporary key.
 - Create one long-lived Android upload keystore and store its Base64 contents as `VOLTPULSE_KEYSTORE_BASE64`, plus `VOLTPULSE_KEYSTORE_PASSWORD`, `VOLTPULSE_KEY_ALIAS`, and `VOLTPULSE_KEY_PASSWORD` in GitHub repository Actions secrets. Never commit or share the keystore or passwords.
 - Keep the keystore backed up securely. Losing it prevents signing compatible updates to installations signed with that key.
