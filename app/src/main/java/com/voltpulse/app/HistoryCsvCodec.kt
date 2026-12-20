@@ -15,7 +15,7 @@ object HistoryCsvCodec {
 
     fun parse(csv: String): HistoryCsvImport {
         require(csv.isNotBlank()) { "The selected CSV file is empty." }
-        val rows = parseRows(csv)
+        val rows = parseRows(csv.removePrefix("\uFEFF"))
         val hasEndTimestamp = rows.isNotEmpty() && rows.first() == header
         require(hasEndTimestamp || (rows.isNotEmpty() && rows.first() == legacyHeader)) {
             "This is not a supported VoltPulse history CSV file."
