@@ -1,6 +1,15 @@
 package com.voltpulse.app
+
+import androidx.activity.ComponentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.voltpulse.app.diagnostics.BatteryDiagnosticsRepository
+import com.voltpulse.app.ui.BatteryUiState
+import com.voltpulse.app.ui.BatteryViewModel
+import kotlinx.coroutines.launch
 import android.Manifest
-import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
@@ -16,18 +25,20 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.widget.*
+import java.io.ByteArrayOutputStream
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 
-class MainActivity : Activity() {
+class MainActivity : ComponentActivity() {
     private val handler=Handler(Looper.getMainLooper())
     private lateinit var content:LinearLayout
     private val tabViews=linkedMapOf<String,TextView>()
     private lateinit var store:HistoryStore
     private lateinit var prefs:android.content.SharedPreferences
-    private var tab="Dashboard"
-    private var fahrenheit=false
+    private lateinit var diagnosticsRepository: BatteryDiagnosticsRepository
+    private lateinit var viewModel: BatteryViewModel
+    private var uiState = BatteryUiState()
     private var lastSource="Battery"
     private var lastSampleAt=0L
     private var testMinutes=5
@@ -53,7 +64,7 @@ class MainActivity : Activity() {
                     if(prefs.getBoolean("alerts_enabled",true)) checkAlerts(s)
                 }
                 if(testing && System.currentTimeMillis()>=testEnd) stopTest()
-                render(s)
+                viewModel.updateSnapshot(s)
                 handler.postDelayed(this,5000)
             }
         }
@@ -61,6 +72,9 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         store=HistoryStore(this)
+        diagnosticsRepository=BatteryDiagnosticsRepository.createDefault(this)
+        viewModel=ViewModelProvider(this)[BatteryViewModel::class.java]
+        uiState=viewModel.uiState.value
         prefs=getSharedPreferences("volt_pulse_settings",MODE_PRIVATE)
         lastSource=prefs.getString("last_source","Battery") ?: "Battery"
         window.statusBarColor=0xFF05070A.toInt()
@@ -70,7 +84,12 @@ class MainActivity : Activity() {
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),701)
         buildUi()
-        render(BatterySnapshot.read(this))
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.uiState.collect { state -> renderState(state) }
+            }
+        }
+        viewModel.updateSnapshot(BatterySnapshot.read(this))
     }
     override fun onResume(){super.onResume();handler.removeCallbacks(ticker);handler.post(ticker)}
     override fun onPause(){handler.removeCallbacks(ticker);super.onPause()}
@@ -113,9 +132,7 @@ class MainActivity : Activity() {
                 text=name;textSize=12f;gravity=Gravity.CENTER
                 setPadding(dp(14),dp(10),dp(14),dp(10))
                 setOnClickListener{
-                    tab=name
-                    updateTabSelection()
-                    render(BatterySnapshot.read(this@MainActivity))
+                    viewModel.selectTab(name)
                 }
             }
             tabViews[name]=item
@@ -128,7 +145,7 @@ class MainActivity : Activity() {
     }
     private fun updateTabSelection(){
         tabViews.forEach{(name,item)->
-            val selected=name==tab
+            val selected=name==uiState.selectedTab
             item.setTextColor(if(selected)0xFF34D399.toInt() else 0xFF94A3B8.toInt())
             item.background=android.graphics.drawable.GradientDrawable().apply{
                 cornerRadius=dp(12).toFloat()
@@ -143,10 +160,22 @@ class MainActivity : Activity() {
             item.alpha=if(selected)1f else 0.82f
         }
     }
-    private fun render(s:BatterySnapshot) {
+    private fun render(snapshot:BatterySnapshot) {
+        viewModel.updateSnapshot(snapshot)
+    }
+    private fun renderState(state:BatteryUiState) {
+        uiState=state
         if(!::content.isInitialized)return
         content.removeAllViews()
-        when(tab){"Dashboard"->dashboard(s);"Health"->health(s);"History"->history();"Tests"->tests(s);"Settings"->settings()}
+        updateTabSelection()
+        val snapshot=state.snapshot ?: return
+        when(state.selectedTab) {
+            "Dashboard" -> dashboard(snapshot)
+            "Health" -> health(snapshot)
+            "History" -> history()
+            "Tests" -> tests(snapshot)
+            "Settings" -> settings()
+        }
     }
     private fun dashboard(s:BatterySnapshot) {
         val hero=card().apply{gravity=Gravity.CENTER}
@@ -158,7 +187,7 @@ class MainActivity : Activity() {
         val a=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;layoutParams=LinearLayout.LayoutParams(0,-2,1f)}
         val b=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;layoutParams=LinearLayout.LayoutParams(0,-2,1f)}
         a.addView(metric("Current",s.currentMa?.let{"%.0f mA".format(it)} ?: "Unavailable","Battery current sensor"))
-        a.addView(metric("Temperature",s.temperatureC?.let{v->val t=if(fahrenheit)v*9/5+32 else v;"%.1f °%s".format(t,if(fahrenheit)"F" else "C")} ?: "Unavailable","Tap to toggle °C / °F").apply{setOnClickListener{fahrenheit=!fahrenheit;render(s)}})
+        a.addView(metric("Temperature",s.temperatureC?.let{v->val t=if(uiState.useFahrenheit)v*9/5+32 else v;"%.1f °%s".format(t,if(uiState.useFahrenheit)"F" else "C")} ?: "Unavailable","Tap to toggle °C / °F").apply{setOnClickListener{viewModel.toggleTemperatureUnit()}})
         b.addView(metric("Voltage",s.voltageMv?.let{"%.3f V".format(it/1000.0)} ?: "Unavailable","Battery voltage"))
         b.addView(metric("Power",s.powerW?.let{"%.2f W".format(it)} ?: "Unavailable","Calculated current × voltage"))
         grid.addView(a);grid.addView(b);content.addView(grid,margin())
@@ -202,35 +231,105 @@ class MainActivity : Activity() {
         return if(hours>0) "${hours}h ${remainder}m" else "${remainder}m"
     }
     private fun health(s:BatterySnapshot) {
-        content.addView(title("Battery health & measured capacity"))
-        val hardware=BatteryHealthDiagnostics.readHardwareMetrics(this)
-        val testStart=prefs.getLong("capacity_test_start",0L)
-        val testEnd=prefs.getLong("capacity_test_end",0L)
-        val estimate=if(testStart>0L && testEnd>testStart) BatteryHealthDiagnostics.estimateFullChargeCapacity(store.samplesSince(testStart),testStart,testEnd) else null
-        val fullCapacity=hardware.fullChargeCapacityUah ?: estimate?.fullChargeCapacityUah
-        val manualDesignCapacity=prefs.getLong("manual_design_capacity_mah",0L).takeIf{it in 100L..30000L}?.times(1000L)
-        val designCapacity=hardware.designCapacityUah ?: manualDesignCapacity
-        val designSource=if(hardware.designCapacityUah!=null) "Device BMS/kernel value" else if(manualDesignCapacity!=null) "Manually entered rated capacity" else "Enter the battery's rated capacity below"
-        val fullSource=when {
-            hardware.fullChargeCapacityUah!=null -> "Actual BMS/kernel reading"
-            estimate!=null -> "VoltPulse discharge-test estimate • ${estimate.socSpanPercent}% SOC span, ${estimate.sampleCount} samples"
-            else -> "Unavailable — complete a manual discharge measurement"
+        val diagnostics = diagnosticsRepository.read()
+        val bmsDesignCapacity = diagnostics.designCapacityUah.value
+        val bmsFullChargeCapacity = diagnostics.fullChargeCapacityUah.value
+        val hardwareCycleCount = diagnostics.cycleCount.value
+        val testStart = prefs.getLong("capacity_test_start", 0L)
+        val testEnd = prefs.getLong("capacity_test_end", 0L)
+        val estimate = if (testStart > 0L && testEnd > testStart) {
+            BatteryHealthDiagnostics.estimateFullChargeCapacity(store.samplesSince(testStart), testStart, testEnd)
+        } else null
+        val fullCapacity = bmsFullChargeCapacity ?: estimate?.fullChargeCapacityUah
+        val manualDesignCapacity = prefs.getLong("manual_design_capacity_mah", 0L)
+            .takeIf { it in 100L..30000L }?.times(1000L)
+        val designCapacity = bmsDesignCapacity ?: manualDesignCapacity
+        val healthPercent = BatteryHealthDiagnostics.healthPercent(designCapacity, fullCapacity)
+        val fullSource = when {
+            bmsFullChargeCapacity != null -> "Direct device reading • " + diagnostics.fullChargeCapacityUah.source
+            diagnostics.fullChargeCapacityUah.status.name == "PERMISSION_REQUIRED" -> "OEM diagnostic permission required"
+            estimate != null -> "VoltPulse estimate • " + estimate.socSpanPercent + "% SOC span, " + estimate.sampleCount + " samples"
+            else -> "Not available • complete a supported measurement"
         }
-        val healthPercent=BatteryHealthDiagnostics.healthPercent(designCapacity,fullCapacity)
-        content.addView(metric("Android-reported fault flag",if(s.health=="Good") "No fault reported" else s.health,"System status only; not a battery-health test or rating"),margin())
-        content.addView(metric("Design capacity",designCapacity?.let{"%.0f mAh".format(it/1000.0)} ?: "Not entered",designSource),margin())
-        content.addView(metric("Full-charge capacity",fullCapacity?.let{"%.0f mAh".format(it/1000.0)} ?: "Unavailable",fullSource),margin())
-        val healthLabel=if(hardware.fullChargeCapacityUah!=null) "Capacity ratio (BMS)" else if(estimate!=null) "Capacity ratio (estimate)" else "Capacity health"
-        content.addView(metric(healthLabel,healthPercent?.let{"$it%"} ?: "Not measured","Calculated only when design capacity and full-charge capacity are both available"),margin())
-        content.addView(metric("Hardware cycle count",hardware.cycleCount?.toString() ?: "Unavailable","Lifetime value only when exposed by device hardware"),margin())
-        val confidence=when {
-            hardware.fullChargeCapacityUah!=null -> "High • direct BMS/kernel reading"
-            estimate!=null -> "Estimated • discharge observations"
-            else -> "Unavailable • insufficient device data"
+        val designSource = when {
+            bmsDesignCapacity != null -> "Device reported"
+            manualDesignCapacity != null -> "Manually entered rated capacity"
+            else -> "Enter rated capacity from official specifications"
         }
-        content.addView(metric("Measurement confidence",confidence,"Identifies the source; estimates are not factory calibration"),margin())
-        content.addView(txt("No Good/Best rating is shown without a valid capacity measurement. Passing the data checks does not prove laboratory accuracy; results can vary with gauge calibration, temperature and device load.",11f,0xFF94A3B8.toInt()))
-        if(hardware.readableNodes.isNotEmpty()) content.addView(txt("Readable battery data nodes: "+hardware.readableNodes.size,10f,0xFF64748B.toInt()))
+        val healthBasis = when {
+            bmsFullChargeCapacity != null -> "Based on direct device capacity readings"
+            estimate != null -> "Based on a discharge-test estimate"
+            else -> "A reliable capacity reading is not available yet"
+        }
+
+        content.addView(title("Battery health diagnostics"))
+
+        // Primary summary: never show a health score unless both capacities are valid.
+        val hero = card()
+        hero.addView(txt("BATTERY STATE OF HEALTH", 10f, 0xFF94A3B8.toInt(), true))
+        val heroRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val heroInfo = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        heroInfo.addView(txt(healthPercent?.let { "$it%" } ?: "Not measured", 30f, 0xFFFFFFFF.toInt(), true))
+        heroInfo.addView(txt(
+            if (healthPercent != null) "Capacity ratio" else "Waiting for reliable capacity data",
+            12f, 0xFFCBD5E1.toInt()
+        ))
+        heroInfo.addView(txt(healthBasis, 10f, 0xFF94A3B8.toInt()))
+        heroRow.addView(heroInfo, LinearLayout.LayoutParams(0, -2, 1f))
+        heroRow.addView(Gauge(this).apply { value = healthPercent },
+            LinearLayout.LayoutParams(dp(112), dp(112)))
+        hero.addView(heroRow)
+        hero.addView(txt(
+            "This is a capacity-based estimate, not a laboratory certification or Android fault rating.",
+            10f, 0xFF94A3B8.toInt()
+        ))
+        content.addView(hero, margin())
+
+        content.addView(title("Capacity overview"))
+        val capacityRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        capacityRow.addView(metric(
+            "Rated capacity",
+            designCapacity?.let { "%.0f mAh".format(it / 1000.0) } ?: "Not set",
+            designSource
+        ), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+        capacityRow.addView(metric(
+            "Full-charge capacity",
+            fullCapacity?.let { "%.0f mAh".format(it / 1000.0) } ?: "Unavailable",
+            fullSource
+        ), LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(5) })
+        content.addView(capacityRow, margin())
+
+        content.addView(title("Hardware diagnostics"))
+        val hardwareRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        hardwareRow.addView(metric(
+            "Cycle count",
+            hardwareCycleCount?.toString() ?: "Unavailable",
+            diagnostics.cycleCount.source?.name?.replace('_', ' ') ?: diagnostics.cycleCount.status.name.replace('_', ' ')
+        ), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+        hardwareRow.addView(metric(
+            "System health flag",
+            if (s.health == "Good") "No fault reported" else s.health,
+            "Android status only; not State of Health"
+        ), LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(5) })
+        content.addView(hardwareRow, margin())
+
+        val dataCard = card()
+        dataCard.addView(txt("READING SOURCES", 10f, 0xFF94A3B8.toInt(), true))
+        dataCard.addView(txt(
+            "Design capacity: " + diagnostics.designCapacityUah.status.name.replace('_', ' ') +
+                " • Full-charge capacity: " + diagnostics.fullChargeCapacityUah.status.name.replace('_', ' ') +
+                " • Cycle count: " + diagnostics.cycleCount.status.name.replace('_', ' '),
+            11f, 0xFFE2E8F0.toInt()
+        ))
+        dataCard.addView(txt(
+            "Unavailable values are not guessed. OEM-only readings will appear only after an authorized Itel/Transsion interface and required permission are available.",
+            10f, 0xFF94A3B8.toInt()
+        ))
+        content.addView(dataCard, margin())
+
         manualCapacityMeasurementPanel(s)
     }
     private fun manualCapacityMeasurementPanel(s:BatterySnapshot) {
@@ -292,39 +391,99 @@ class MainActivity : Activity() {
         content.addView(txt("Health % is calculated only when both rated/design capacity and measured full-charge capacity are available. If this device does not expose charge-counter data, the app will say so instead of inventing a result. The estimate is not a laboratory measurement.",10f,0xFF94A3B8.toInt()))
     }
     private fun history() {
-        content.addView(title("Battery history • 24 hours"))
-        val points=store.samples(24)
-        content.addView(card().apply{addView(HistoryChart(this@MainActivity).apply{this.points=points},LinearLayout.LayoutParams(-1,dp(220)))},margin())
-        content.addView(metric("Recorded samples",points.size.toString(),"Collected while app is open or background monitoring is enabled"),margin())
-        val temperatures=points.mapNotNull{it.temperatureC}
-        val voltages=points.mapNotNull{it.voltageMv}
-        content.addView(metric("Temperature range",if(temperatures.isEmpty())"Unavailable" else "${"%.1f".format(temperatures.minOrNull())}–${"%.1f".format(temperatures.maxOrNull())} °C","Recorded battery sensor readings"),margin())
-        content.addView(metric("Voltage range",if(voltages.isEmpty())"Unavailable" else "${"%.3f".format(voltages.minOrNull()!!/1000.0)}–${"%.3f".format(voltages.maxOrNull()!!/1000.0)} V","Recorded battery voltage"),margin())
+        content.addView(title("Battery history"))
+
+        // Keep backup and restore actions at the top so they are immediately discoverable.
+        val backupCard = card()
+        backupCard.addView(title("Backup & restore"))
+        backupCard.addView(txt(
+            "Move your battery history between installs. Import adds records and skips exact duplicates; it never erases existing history.",
+            11f, 0xFF94A3B8.toInt()
+        ))
+        val backupActions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        backupActions.addView(Button(this).apply {
+            text = "Import CSV"
+            isAllCaps = false
+            textSize = 13f
+            setTextColor(0xFFFFFFFF.toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xFF0D9488.toInt())
+                cornerRadius = dp(12).toFloat()
+            }
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+            setOnClickListener { importCsv() }
+        }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(8) })
+        backupActions.addView(Button(this).apply {
+            text = "Export CSV"
+            isAllCaps = false
+            textSize = 13f
+            setTextColor(0xFFFFFFFF.toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xFF334155.toInt())
+                cornerRadius = dp(12).toFloat()
+            }
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+            setOnClickListener { exportCsv() }
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        backupCard.addView(backupActions, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(10)
+        })
+        content.addView(backupCard, margin())
+
+        val points = store.samples(24)
+        content.addView(title("Last 24 hours"))
+        content.addView(card().apply {
+            addView(HistoryChart(this@MainActivity).apply { this.points = points },
+                LinearLayout.LayoutParams(-1, dp(220)))
+        }, margin())
+        content.addView(metric("Recorded samples", points.size.toString(),
+            "Collected while app is open or background monitoring is enabled"), margin())
+        val temperatures = points.mapNotNull { it.temperatureC }
+        val voltages = points.mapNotNull { it.voltageMv }
+        content.addView(metric("Temperature range",
+            if (temperatures.isEmpty()) "Unavailable" else "${"%.1f".format(temperatures.minOrNull())}–${"%.1f".format(temperatures.maxOrNull())} °C",
+            "Recorded battery sensor readings"), margin())
+        content.addView(metric("Voltage range",
+            if (voltages.isEmpty()) "Unavailable" else "${"%.3f".format(voltages.minOrNull()!! / 1000.0)}–${"%.3f".format(voltages.maxOrNull()!! / 1000.0)} V",
+            "Recorded battery voltage"), margin())
 
         content.addView(title("Screen-on / screen-off discharge"))
-        val screen=PowerSessionMetrics.screenDrain(points)
-        content.addView(metric("Screen-on drain",screen.screenOnPercentPerHour?.let{"%.1f%% per hour".format(it)} ?: "Insufficient data","${screen.screenOnSamples} valid discharging samples; requires 10+ minutes and measurable drain"),margin())
-        content.addView(metric("Screen-off drain",screen.screenOffPercentPerHour?.let{"%.1f%% per hour".format(it)} ?: "Insufficient data","${screen.screenOffSamples} valid discharging samples; requires 10+ minutes and measurable drain"),margin())
+        val screen = PowerSessionMetrics.screenDrain(points)
+        content.addView(metric("Screen-on drain",
+            screen.screenOnPercentPerHour?.let { "%.1f%% per hour".format(it) } ?: "Insufficient data",
+            "${screen.screenOnSamples} valid discharging samples; requires 10+ minutes and measurable drain"), margin())
+        content.addView(metric("Screen-off drain",
+            screen.screenOffPercentPerHour?.let { "%.1f%% per hour".format(it) } ?: "Insufficient data",
+            "${screen.screenOffSamples} valid discharging samples; requires 10+ minutes and measurable drain"), margin())
 
         content.addView(title("Charging & discharging sessions"))
-        val sessions=store.sessions()
-        if(sessions.isEmpty())content.addView(txt("No complete power sessions recorded yet. Keep VoltPulse open or enable background monitoring.",12f,0xFF94A3B8.toInt()))
+        val sessions = store.sessions()
+        if (sessions.isEmpty()) content.addView(txt(
+            "No complete power sessions recorded yet. Keep VoltPulse open or enable background monitoring.",
+            12f, 0xFF94A3B8.toInt()
+        ))
         sessions.take(20).forEach { session ->
-            val end=session.end ?: System.currentTimeMillis()
-            val pointsForSession=store.samplesBetween(session.start,end)
-            val m=PowerSessionMetrics.measure(session,pointsForSession)
-            val duration=formatDuration(m.durationMs)
-            val endLabel=session.end?.let{DateFormat.getDateTimeInstance().format(Date(it))} ?: "In progress"
-            val levelText=session.endLevel?.let{"${session.startLevel}% → ${it}%"} ?: "${session.startLevel}% → ongoing"
-            val rateLabel=if(session.type=="Charging")"Average charge rate" else "Average discharge rate"
-            val rate=m.ratePercentPerHour?.let{"%.1f%%/hour".format(kotlin.math.abs(it))} ?: "Insufficient data"
-            val mah=m.rateMahPerHour?.let{" • %.0f mAh/hour".format(it)} ?: ""
-            val temp=m.averageTemperatureC?.let{" • avg %.1f °C".format(it)} ?: ""
-            content.addView(metric("${session.type} • $duration",levelText,"$endLabel • $rateLabel: $rate$mah$temp • ${m.sampleCount} samples"),margin())
+            val end = session.end ?: System.currentTimeMillis()
+            val pointsForSession = store.samplesBetween(session.start, end)
+            val m = PowerSessionMetrics.measure(session, pointsForSession)
+            val duration = formatDuration(m.durationMs)
+            val endLabel = session.end?.let { DateFormat.getDateTimeInstance().format(Date(it)) } ?: "In progress"
+            val levelText = session.endLevel?.let { "${session.startLevel}% → ${it}%" } ?: "${session.startLevel}% → ongoing"
+            val rateLabel = if (session.type == "Charging") "Average charge rate" else "Average discharge rate"
+            val rate = m.ratePercentPerHour?.let { "%.1f%%/hour".format(kotlin.math.abs(it)) } ?: "Insufficient data"
+            val mah = m.rateMahPerHour?.let { " • %.0f mAh/hour".format(it) } ?: ""
+            val temp = m.averageTemperatureC?.let { " • avg %.1f °C".format(it) } ?: ""
+            content.addView(metric("${session.type} • $duration", levelText,
+                "$endLabel • $rateLabel: $rate$mah$temp • ${m.sampleCount} samples"), margin())
         }
-        content.addView(action("Export history as CSV"){exportCsv()})
-        content.addView(txt("Rates are calculated from recorded device readings, not estimated from charger labels. Gaps, small level changes or missing charge-counter data are reported as insufficient.",10f,0xFF64748B.toInt()))
-        content.addView(txt("Up to 30 days of local samples are retained.",10f,0xFF64748B.toInt()))
+        content.addView(txt(
+            "Rates use recorded device readings, not charger labels. Gaps, small level changes or missing charge-counter data are reported as insufficient.",
+            10f, 0xFF64748B.toInt()
+        ))
+        content.addView(txt("Up to 30 days of local samples are retained.", 10f, 0xFF64748B.toInt()))
     }
     private fun tests(s:BatterySnapshot) {
         content.addView(title("Battery observation test"))
@@ -475,13 +634,53 @@ class MainActivity : Activity() {
         val i=Intent(Intent.ACTION_CREATE_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="text/csv";putExtra(Intent.EXTRA_TITLE,"VoltPulse-history.csv")}
         startActivityForResult(i,702)
     }
+    private fun importCsv(){
+        val i=Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="text/*";addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)}
+        startActivityForResult(i,703)
+    }
+    private fun readCsv(uri:Uri):String {
+        val bytes=contentResolver.openInputStream(uri)?.use { input ->
+            val output=ByteArrayOutputStream()
+            val buffer=ByteArray(8192)
+            var total=0
+            while(true){
+                val count=input.read(buffer)
+                if(count<0)break
+                total+=count
+                require(total<=20*1024*1024){"CSV file is larger than the 20 MB import limit."}
+                output.write(buffer,0,count)
+            }
+            output.toByteArray()
+        } ?: error("Could not open the selected CSV file.")
+        return String(bytes,Charsets.UTF_8)
+    }
     @Deprecated("Legacy result API supports minSdk 26")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
-        if(requestCode==702 && resultCode==RESULT_OK){
-            val uri:Uri=data?.data ?: return
-            try{contentResolver.openOutputStream(uri)?.bufferedWriter()?.use{it.write(store.exportCsv())};Toast.makeText(this,"CSV export saved",Toast.LENGTH_SHORT).show()}
-            catch(e:Exception){Toast.makeText(this,"Export failed",Toast.LENGTH_LONG).show()}
+        if(resultCode!=RESULT_OK)return
+        val uri:Uri=data?.data ?: return
+        if(requestCode==702){
+            try{
+                val output=contentResolver.openOutputStream(uri) ?: error("Could not create the selected file.")
+                output.bufferedWriter().use{it.write(store.exportCsv())}
+                Toast.makeText(this,"CSV export saved",Toast.LENGTH_SHORT).show()
+            }catch(e:Exception){Toast.makeText(this,"Export failed: ${e.message}",Toast.LENGTH_LONG).show()}
+        }else if(requestCode==703){
+            try{
+                val csv=readCsv(uri)
+                val preview=HistoryCsvCodec.parse(csv)
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Import VoltPulse history?")
+                    .setMessage("Found ${preview.samples.size} battery samples and ${preview.sessions.size} power sessions.\n\nImport will add these records. Exact duplicates will be skipped. Existing history will not be deleted.")
+                    .setNegativeButton("Cancel",null)
+                    .setPositiveButton("Import"){_,_->
+                        try{
+                            val result=store.importCsv(csv)
+                            Toast.makeText(this,"Imported ${result.importedSamples} samples and ${result.importedSessions} sessions; skipped ${result.skippedDuplicates} duplicates.",Toast.LENGTH_LONG).show()
+                            if(uiState.selectedTab=="History")render(BatterySnapshot.read(this))
+                        }catch(e:Exception){Toast.makeText(this,"Import failed: ${e.message}",Toast.LENGTH_LONG).show()}
+                    }.show()
+            }catch(e:Exception){Toast.makeText(this,"Import rejected: ${e.message}",Toast.LENGTH_LONG).show()}
         }
     }
     private fun metric(name:String,value:String,hint:String):LinearLayout{

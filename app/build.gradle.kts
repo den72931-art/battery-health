@@ -18,8 +18,8 @@ android {
   applicationId="com.voltpulse.app"
   minSdk=26
   targetSdk=35
-  versionCode=9
-  versionName="0.7.1"
+  versionCode=11
+  versionName="0.8.1"
  }
  buildFeatures { buildConfig=true }
  testOptions { unitTests.isIncludeAndroidResources = false }
@@ -46,4 +46,9 @@ android {
  kotlinOptions { jvmTarget="17" }
 }
 
-dependencies { testImplementation("junit:junit:4.13.2") }
+dependencies {
+ implementation("androidx.activity:activity-ktx:1.9.3")
+ implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")
+ implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+ testImplementation("junit:junit:4.13.2")
+}
