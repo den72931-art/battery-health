@@ -1,6 +1,14 @@
 package com.voltpulse.app
 
+import androidx.activity.ComponentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.voltpulse.app.diagnostics.BatteryDiagnosticsRepository
+import com.voltpulse.app.ui.BatteryUiState
+import com.voltpulse.app.ui.BatteryViewModel
+import kotlinx.coroutines.launch
 import android.Manifest
 import android.app.Activity
 import android.app.NotificationChannel
@@ -22,15 +30,15 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 
-class MainActivity : Activity() {
+class MainActivity : ComponentActivity() {
     private val handler=Handler(Looper.getMainLooper())
     private lateinit var content:LinearLayout
     private val tabViews=linkedMapOf<String,TextView>()
     private lateinit var store:HistoryStore
     private lateinit var prefs:android.content.SharedPreferences
     private lateinit var diagnosticsRepository: BatteryDiagnosticsRepository
-    private var tab="Dashboard"
-    private var fahrenheit=false
+    private lateinit var viewModel: BatteryViewModel
+    private var uiState = BatteryUiState()
     private var lastSource="Battery"
     private var lastSampleAt=0L
     private var testMinutes=5
@@ -56,7 +64,7 @@ class MainActivity : Activity() {
                     if(prefs.getBoolean("alerts_enabled",true)) checkAlerts(s)
                 }
                 if(testing && System.currentTimeMillis()>=testEnd) stopTest()
-                render(s)
+                viewModel.updateSnapshot(s)
                 handler.postDelayed(this,5000)
             }
         }
@@ -65,6 +73,8 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         store=HistoryStore(this)
         diagnosticsRepository=BatteryDiagnosticsRepository.createDefault(this)
+        viewModel=ViewModelProvider(this)[BatteryViewModel::class.java]
+        uiState=viewModel.uiState.value
         prefs=getSharedPreferences("volt_pulse_settings",MODE_PRIVATE)
         lastSource=prefs.getString("last_source","Battery") ?: "Battery"
         window.statusBarColor=0xFF05070A.toInt()
@@ -74,7 +84,12 @@ class MainActivity : Activity() {
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),701)
         buildUi()
-        render(BatterySnapshot.read(this))
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.uiState.collect { state -> renderState(state) }
+            }
+        }
+        viewModel.updateSnapshot(BatterySnapshot.read(this))
     }
     override fun onResume(){super.onResume();handler.removeCallbacks(ticker);handler.post(ticker)}
     override fun onPause(){handler.removeCallbacks(ticker);super.onPause()}
@@ -117,9 +132,7 @@ class MainActivity : Activity() {
                 text=name;textSize=12f;gravity=Gravity.CENTER
                 setPadding(dp(14),dp(10),dp(14),dp(10))
                 setOnClickListener{
-                    tab=name
-                    updateTabSelection()
-                    render(BatterySnapshot.read(this@MainActivity))
+                    viewModel.selectTab(name)
                 }
             }
             tabViews[name]=item
@@ -132,7 +145,7 @@ class MainActivity : Activity() {
     }
     private fun updateTabSelection(){
         tabViews.forEach{(name,item)->
-            val selected=name==tab
+            val selected=name==uiState.selectedTab
             item.setTextColor(if(selected)0xFF34D399.toInt() else 0xFF94A3B8.toInt())
             item.background=android.graphics.drawable.GradientDrawable().apply{
                 cornerRadius=dp(12).toFloat()
@@ -147,10 +160,22 @@ class MainActivity : Activity() {
             item.alpha=if(selected)1f else 0.82f
         }
     }
-    private fun render(s:BatterySnapshot) {
+    private fun render(snapshot:BatterySnapshot) {
+        viewModel.updateSnapshot(snapshot)
+    }
+    private fun renderState(state:BatteryUiState) {
+        uiState=state
         if(!::content.isInitialized)return
         content.removeAllViews()
-        when(tab){"Dashboard"->dashboard(s);"Health"->health(s);"History"->history();"Tests"->tests(s);"Settings"->settings()}
+        updateTabSelection()
+        val snapshot=state.snapshot ?: return
+        when(state.selectedTab) {
+            "Dashboard" -> dashboard(snapshot)
+            "Health" -> health(snapshot)
+            "History" -> history()
+            "Tests" -> tests(snapshot)
+            "Settings" -> settings()
+        }
     }
     private fun dashboard(s:BatterySnapshot) {
         val hero=card().apply{gravity=Gravity.CENTER}
@@ -162,7 +187,7 @@ class MainActivity : Activity() {
         val a=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;layoutParams=LinearLayout.LayoutParams(0,-2,1f)}
         val b=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;layoutParams=LinearLayout.LayoutParams(0,-2,1f)}
         a.addView(metric("Current",s.currentMa?.let{"%.0f mA".format(it)} ?: "Unavailable","Battery current sensor"))
-        a.addView(metric("Temperature",s.temperatureC?.let{v->val t=if(fahrenheit)v*9/5+32 else v;"%.1f °%s".format(t,if(fahrenheit)"F" else "C")} ?: "Unavailable","Tap to toggle °C / °F").apply{setOnClickListener{fahrenheit=!fahrenheit;render(s)}})
+        a.addView(metric("Temperature",s.temperatureC?.let{v->val t=if(uiState.useFahrenheit)v*9/5+32 else v;"%.1f °%s".format(t,if(uiState.useFahrenheit)"F" else "C")} ?: "Unavailable","Tap to toggle °C / °F").apply{setOnClickListener{viewModel.toggleTemperatureUnit()}})
         b.addView(metric("Voltage",s.voltageMv?.let{"%.3f V".format(it/1000.0)} ?: "Unavailable","Battery voltage"))
         b.addView(metric("Power",s.powerW?.let{"%.2f W".format(it)} ?: "Unavailable","Calculated current × voltage"))
         grid.addView(a);grid.addView(b);content.addView(grid,margin())
