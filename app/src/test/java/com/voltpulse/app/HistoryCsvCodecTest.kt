@@ -17,9 +17,9 @@ class HistoryCsvCodecTest {
         assertEquals(1, result.samples.size)
         assertEquals(80, result.samples.single().level)
         assertEquals(false, result.samples.single().screenOn)
-        assertEquals(1, result.sessions.size)
+        assertEquals(2, result.sessions.size)
         assertEquals("Discharging", result.sessions.single().type)
-        assertEquals(1700003600000L, result.sessions.single().end)
+        assertEquals(1700003600000L, result.sessions.first().end)\n        assertNull(result.sessions.last().end)
     }
 
     @Test fun acceptsLegacyExportsWithoutSessionEndTimestamp() {
