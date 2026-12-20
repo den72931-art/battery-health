@@ -585,10 +585,38 @@ class MainActivity : ComponentActivity() {
         threshold("Charge alert at","charge_target",80,50,100,"%")
         threshold("Low battery alert at","low_target",20,5,40,"%")
         threshold("Temperature alert at","heat_target",45,38,60,"°C")
+        chargingAnimationSettings()
         content.addView(txt("Background monitoring uses an ongoing notification and samples every 30 seconds. Android or the device manufacturer may still restrict background execution.",10f,0xFF94A3B8.toInt()))
         content.addView(title("About"));content.addView(metric("Version",BuildConfig.VERSION_NAME,"Native Kotlin • Android 8.0+"),margin())
         content.addView(metric("Privacy","Local storage only","No account or cloud upload"),margin())
     }
+
+    private fun chargingAnimationSettings() {
+        content.addView(title("Charging animation"))
+        val panel = card()
+        panel.addView(txt("Choose the visual style shown by VoltPulse when you preview the charging screen.", 11f, 0xFF94A3B8.toInt()))
+        val styles = ChargingAnimationStyle.values()
+        val spinner = Spinner(this)
+        spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, styles.map { it.title }).also {
+            it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
+        val selected = ChargingAnimationStyle.fromName(prefs.getString("charging_animation_style", null))
+        spinner.setSelection(styles.indexOf(selected))
+        spinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                prefs.edit().putString("charging_animation_style", styles[position].name).apply()
+            }
+        }
+        panel.addView(spinner)
+        panel.addView(action("Preview selected animation") {
+            startActivity(Intent(this, ChargingAnimationActivity::class.java))
+        })
+        content.addView(panel, margin())
+        toggle("Charging animation notification on plug-in", "charging_animation_enabled", true)
+        content.addView(txt("Android does not let an ordinary app replace or force-launch over the system lock-screen charging animation. When a charger is connected, VoltPulse posts a notification; tap it to open the selected full-screen animation. You can preview any style here.", 10f, 0xFF94A3B8.toInt()))
+    }
+
     private fun backgroundMonitoringToggle(){
         val row=card().apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
         row.addView(txt("Background monitoring",14f,0xFFFFFFFF.toInt()),LinearLayout.LayoutParams(0,-2,1f))
