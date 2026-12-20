@@ -324,41 +324,99 @@ class MainActivity : ComponentActivity() {
         content.addView(txt("Health % is calculated only when both rated/design capacity and measured full-charge capacity are available. If this device does not expose charge-counter data, the app will say so instead of inventing a result. The estimate is not a laboratory measurement.",10f,0xFF94A3B8.toInt()))
     }
     private fun history() {
-        content.addView(title("Battery history • 24 hours"))
-        val points=store.samples(24)
-        content.addView(card().apply{addView(HistoryChart(this@MainActivity).apply{this.points=points},LinearLayout.LayoutParams(-1,dp(220)))},margin())
-        content.addView(metric("Recorded samples",points.size.toString(),"Collected while app is open or background monitoring is enabled"),margin())
-        val temperatures=points.mapNotNull{it.temperatureC}
-        val voltages=points.mapNotNull{it.voltageMv}
-        content.addView(metric("Temperature range",if(temperatures.isEmpty())"Unavailable" else "${"%.1f".format(temperatures.minOrNull())}–${"%.1f".format(temperatures.maxOrNull())} °C","Recorded battery sensor readings"),margin())
-        content.addView(metric("Voltage range",if(voltages.isEmpty())"Unavailable" else "${"%.3f".format(voltages.minOrNull()!!/1000.0)}–${"%.3f".format(voltages.maxOrNull()!!/1000.0)} V","Recorded battery voltage"),margin())
+        content.addView(title("Battery history"))
+
+        // Keep backup and restore actions at the top so they are immediately discoverable.
+        val backupCard = card()
+        backupCard.addView(title("Backup & restore"))
+        backupCard.addView(txt(
+            "Move your battery history between installs. Import adds records and skips exact duplicates; it never erases existing history.",
+            11f, 0xFF94A3B8.toInt()
+        ))
+        val backupActions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        backupActions.addView(Button(this).apply {
+            text = "Import CSV"
+            isAllCaps = false
+            textSize = 13f
+            setTextColor(0xFFFFFFFF.toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xFF0D9488.toInt())
+                cornerRadius = dp(12).toFloat()
+            }
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+            setOnClickListener { importCsv() }
+        }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(8) })
+        backupActions.addView(Button(this).apply {
+            text = "Export CSV"
+            isAllCaps = false
+            textSize = 13f
+            setTextColor(0xFFFFFFFF.toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xFF334155.toInt())
+                cornerRadius = dp(12).toFloat()
+            }
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+            setOnClickListener { exportCsv() }
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        backupCard.addView(backupActions, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(10)
+        })
+        content.addView(backupCard, margin())
+
+        val points = store.samples(24)
+        content.addView(title("Last 24 hours"))
+        content.addView(card().apply {
+            addView(HistoryChart(this@MainActivity).apply { this.points = points },
+                LinearLayout.LayoutParams(-1, dp(220)))
+        }, margin())
+        content.addView(metric("Recorded samples", points.size.toString(),
+            "Collected while app is open or background monitoring is enabled"), margin())
+        val temperatures = points.mapNotNull { it.temperatureC }
+        val voltages = points.mapNotNull { it.voltageMv }
+        content.addView(metric("Temperature range",
+            if (temperatures.isEmpty()) "Unavailable" else "${"%.1f".format(temperatures.minOrNull())}–${"%.1f".format(temperatures.maxOrNull())} °C",
+            "Recorded battery sensor readings"), margin())
+        content.addView(metric("Voltage range",
+            if (voltages.isEmpty()) "Unavailable" else "${"%.3f".format(voltages.minOrNull()!! / 1000.0)}–${"%.3f".format(voltages.maxOrNull()!! / 1000.0)} V",
+            "Recorded battery voltage"), margin())
 
         content.addView(title("Screen-on / screen-off discharge"))
-        val screen=PowerSessionMetrics.screenDrain(points)
-        content.addView(metric("Screen-on drain",screen.screenOnPercentPerHour?.let{"%.1f%% per hour".format(it)} ?: "Insufficient data","${screen.screenOnSamples} valid discharging samples; requires 10+ minutes and measurable drain"),margin())
-        content.addView(metric("Screen-off drain",screen.screenOffPercentPerHour?.let{"%.1f%% per hour".format(it)} ?: "Insufficient data","${screen.screenOffSamples} valid discharging samples; requires 10+ minutes and measurable drain"),margin())
+        val screen = PowerSessionMetrics.screenDrain(points)
+        content.addView(metric("Screen-on drain",
+            screen.screenOnPercentPerHour?.let { "%.1f%% per hour".format(it) } ?: "Insufficient data",
+            "${screen.screenOnSamples} valid discharging samples; requires 10+ minutes and measurable drain"), margin())
+        content.addView(metric("Screen-off drain",
+            screen.screenOffPercentPerHour?.let { "%.1f%% per hour".format(it) } ?: "Insufficient data",
+            "${screen.screenOffSamples} valid discharging samples; requires 10+ minutes and measurable drain"), margin())
 
         content.addView(title("Charging & discharging sessions"))
-        val sessions=store.sessions()
-        if(sessions.isEmpty())content.addView(txt("No complete power sessions recorded yet. Keep VoltPulse open or enable background monitoring.",12f,0xFF94A3B8.toInt()))
+        val sessions = store.sessions()
+        if (sessions.isEmpty()) content.addView(txt(
+            "No complete power sessions recorded yet. Keep VoltPulse open or enable background monitoring.",
+            12f, 0xFF94A3B8.toInt()
+        ))
         sessions.take(20).forEach { session ->
-            val end=session.end ?: System.currentTimeMillis()
-            val pointsForSession=store.samplesBetween(session.start,end)
-            val m=PowerSessionMetrics.measure(session,pointsForSession)
-            val duration=formatDuration(m.durationMs)
-            val endLabel=session.end?.let{DateFormat.getDateTimeInstance().format(Date(it))} ?: "In progress"
-            val levelText=session.endLevel?.let{"${session.startLevel}% → ${it}%"} ?: "${session.startLevel}% → ongoing"
-            val rateLabel=if(session.type=="Charging")"Average charge rate" else "Average discharge rate"
-            val rate=m.ratePercentPerHour?.let{"%.1f%%/hour".format(kotlin.math.abs(it))} ?: "Insufficient data"
-            val mah=m.rateMahPerHour?.let{" • %.0f mAh/hour".format(it)} ?: ""
-            val temp=m.averageTemperatureC?.let{" • avg %.1f °C".format(it)} ?: ""
-            content.addView(metric("${session.type} • $duration",levelText,"$endLabel • $rateLabel: $rate$mah$temp • ${m.sampleCount} samples"),margin())
+            val end = session.end ?: System.currentTimeMillis()
+            val pointsForSession = store.samplesBetween(session.start, end)
+            val m = PowerSessionMetrics.measure(session, pointsForSession)
+            val duration = formatDuration(m.durationMs)
+            val endLabel = session.end?.let { DateFormat.getDateTimeInstance().format(Date(it)) } ?: "In progress"
+            val levelText = session.endLevel?.let { "${session.startLevel}% → ${it}%" } ?: "${session.startLevel}% → ongoing"
+            val rateLabel = if (session.type == "Charging") "Average charge rate" else "Average discharge rate"
+            val rate = m.ratePercentPerHour?.let { "%.1f%%/hour".format(kotlin.math.abs(it)) } ?: "Insufficient data"
+            val mah = m.rateMahPerHour?.let { " • %.0f mAh/hour".format(it) } ?: ""
+            val temp = m.averageTemperatureC?.let { " • avg %.1f °C".format(it) } ?: ""
+            content.addView(metric("${session.type} • $duration", levelText,
+                "$endLabel • $rateLabel: $rate$mah$temp • ${m.sampleCount} samples"), margin())
         }
-        content.addView(action("Export history as CSV"){exportCsv()},margin())
-        content.addView(action("Import history from CSV"){importCsv()},margin())
-        content.addView(txt("Import adds records to this phone. Existing matching records are skipped; current history is never erased.",10f,0xFF94A3B8.toInt()))
-        content.addView(txt("Rates are calculated from recorded device readings, not estimated from charger labels. Gaps, small level changes or missing charge-counter data are reported as insufficient.",10f,0xFF64748B.toInt()))
-        content.addView(txt("Up to 30 days of local samples are retained.",10f,0xFF64748B.toInt()))
+        content.addView(txt(
+            "Rates use recorded device readings, not charger labels. Gaps, small level changes or missing charge-counter data are reported as insufficient.",
+            10f, 0xFF64748B.toInt()
+        ))
+        content.addView(txt("Up to 30 days of local samples are retained.", 10f, 0xFF64748B.toInt()))
     }
     private fun tests(s:BatterySnapshot) {
         content.addView(title("Battery observation test"))
