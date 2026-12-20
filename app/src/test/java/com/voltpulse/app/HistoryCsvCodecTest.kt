@@ -40,7 +40,7 @@ class HistoryCsvCodecTest {
     @Test fun acceptsQuotedCommasAndEscapedQuotes() {
         val csv = listOf(
             header,
-            """sample,1700000000000,50,,30,4000,100,"Discharging, normal","Battery ""main""",,,,"""
+            "sample,1700000000000,50,,30,4000,100,\"Discharging, normal\",\"Battery \"\"main\"\"\",,,,"
         ).joinToString("\n")
         val result = HistoryCsvCodec.parse(csv)
         assertEquals("Discharging, normal", result.samples.single().status)
