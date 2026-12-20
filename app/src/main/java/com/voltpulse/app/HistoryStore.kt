@@ -115,5 +115,5 @@ class HistoryStore(context:Context):SQLiteOpenHelper(context,"voltpulse_history.
   }
   return b.toString()
  }
- private fun quote(s:String?):String="\\\"" +(s?: "").replace("\\\"","\\\"\\\"")+"\\\""
+ private fun quote(s:String?):String { val q=34.toChar(); return q + (s ?: "").replace(q.toString(), "$q$q") + q }
 }
