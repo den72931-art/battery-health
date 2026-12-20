@@ -208,14 +208,17 @@ class MainActivity : Activity() {
         val testEnd=prefs.getLong("capacity_test_end",0L)
         val estimate=if(testStart>0L && testEnd>testStart) BatteryHealthDiagnostics.estimateFullChargeCapacity(store.samplesSince(testStart),testStart,testEnd) else null
         val fullCapacity=hardware.fullChargeCapacityUah ?: estimate?.fullChargeCapacityUah
+        val manualDesignCapacity=prefs.getLong("manual_design_capacity_mah",0L).takeIf{it in 100L..30000L}?.times(1000L)
+        val designCapacity=hardware.designCapacityUah ?: manualDesignCapacity
+        val designSource=if(hardware.designCapacityUah!=null) "Device BMS/kernel value" else if(manualDesignCapacity!=null) "Manually entered rated capacity" else "Enter the battery's rated capacity below"
         val fullSource=when {
             hardware.fullChargeCapacityUah!=null -> "Actual BMS/kernel reading"
             estimate!=null -> "VoltPulse discharge-test estimate • ${estimate.socSpanPercent}% SOC span, ${estimate.sampleCount} samples"
-            else -> "Unavailable — needs BMS data or a completed capacity test"
+            else -> "Unavailable — complete a manual discharge measurement"
         }
-        val healthPercent=BatteryHealthDiagnostics.healthPercent(hardware.designCapacityUah,fullCapacity)
+        val healthPercent=BatteryHealthDiagnostics.healthPercent(designCapacity,fullCapacity)
         content.addView(metric("Android-reported fault flag",if(s.health=="Good") "No fault reported" else s.health,"System status only; not a battery-health test or rating"),margin())
-        content.addView(metric("Design capacity",hardware.designCapacityUah?.let{"%.0f mAh".format(it/1000.0)} ?: "Unavailable","Only from readable device BMS/kernel data"),margin())
+        content.addView(metric("Design capacity",designCapacity?.let{"%.0f mAh".format(it/1000.0)} ?: "Not entered",designSource),margin())
         content.addView(metric("Full-charge capacity",fullCapacity?.let{"%.0f mAh".format(it/1000.0)} ?: "Unavailable",fullSource),margin())
         val healthLabel=if(hardware.fullChargeCapacityUah!=null) "Capacity ratio (BMS)" else if(estimate!=null) "Capacity ratio (estimate)" else "Capacity health"
         content.addView(metric(healthLabel,healthPercent?.let{"$it%"} ?: "Not measured","Calculated only when design capacity and full-charge capacity are both available"),margin())
@@ -228,6 +231,65 @@ class MainActivity : Activity() {
         content.addView(metric("Measurement confidence",confidence,"Identifies the source; estimates are not factory calibration"),margin())
         content.addView(txt("No Good/Best rating is shown without a valid capacity measurement. Passing the data checks does not prove laboratory accuracy; results can vary with gauge calibration, temperature and device load.",11f,0xFF94A3B8.toInt()))
         if(hardware.readableNodes.isNotEmpty()) content.addView(txt("Readable battery data nodes: "+hardware.readableNodes.size,10f,0xFF64748B.toInt()))
+        manualCapacityMeasurementPanel(s)
+    }
+    private fun manualCapacityMeasurementPanel(s:BatterySnapshot) {
+        content.addView(title("Manual battery health measurement"))
+        content.addView(txt("Step 1: Enter the battery's rated/design capacity in mAh (from its official specification). This is not the measured capacity.",11f,0xFF94A3B8.toInt()))
+        val capacityInput=EditText(this).apply {
+            hint="Rated capacity in mAh"
+            inputType=android.text.InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+            setText(prefs.getLong("manual_design_capacity_mah",0L).takeIf{it>0L}?.toString() ?: "")
+            setTextColor(0xFFFFFFFF.toInt())
+            setHintTextColor(0xFF64748B.toInt())
+            setPadding(dp(14),dp(10),dp(14),dp(10))
+            background=android.graphics.drawable.GradientDrawable().apply{setColor(0xFF141923.toInt());cornerRadius=dp(12).toFloat();setStroke(dp(1),0xFF273244.toInt())}
+        }
+        content.addView(capacityInput,margin())
+        content.addView(action("Save rated capacity"){
+            val value=capacityInput.text.toString().trim().toLongOrNull()
+            if(value==null || value !in 100L..30000L) Toast.makeText(this,"Enter a valid rated capacity (100–30000 mAh).",Toast.LENGTH_LONG).show()
+            else {prefs.edit().putLong("manual_design_capacity_mah",value).apply();Toast.makeText(this,"Rated capacity saved.",Toast.LENGTH_SHORT).show();render(BatterySnapshot.read(this))}
+        },margin())
+        content.addView(txt("Step 2: Start the discharge measurement while unplugged. Keep the phone in normal use; VoltPulse records battery percentage and charge-counter readings. Do not force a deep discharge.",11f,0xFF94A3B8.toInt()))
+        val active=prefs.getBoolean("capacity_test_active",false)
+        val start=prefs.getLong("capacity_test_start",0L)
+        val end=prefs.getLong("capacity_test_end",0L)
+        val samples=if(start>0L)store.samplesSince(start) else emptyList()
+        val valid=samples.filter{it.status=="Discharging" && it.source=="Battery" && it.chargeCounterUah!=null && it.chargeCounterUah>0}
+        val span=if(valid.isNotEmpty()) valid.maxOf{it.level}-valid.minOf{it.level} else 0
+        if(active) {
+            val elapsed=((System.currentTimeMillis()-start)/60000L).coerceAtLeast(0L)
+            content.addView(metric("Manual measurement","RUNNING • $elapsed minutes","Current battery: ${s.level?.let{"$it%"} ?: "Unavailable"} • Valid samples: ${valid.size} • Discharge span: $span%"),margin())
+            content.addView(action("Finish & calculate battery health"){
+                val snapshot=BatterySnapshot.read(this);val now=System.currentTimeMillis()
+                store.addSample(snapshot,now)
+                prefs.edit().putBoolean("capacity_test_active",false).putLong("capacity_test_end",now).apply()
+                val result=BatteryHealthDiagnostics.estimateFullChargeCapacity(store.samplesSince(start),start,now)
+                Toast.makeText(this,if(result!=null) "Measurement calculated from ${result.sampleCount} samples." else "Measurement saved, but reliable data is insufficient. Check the requirements below.",Toast.LENGTH_LONG).show()
+                render(snapshot)
+            },margin())
+            content.addView(action("Cancel measurement"){
+                prefs.edit().putBoolean("capacity_test_active",false).putLong("capacity_test_start",0L).putLong("capacity_test_end",0L).apply()
+                render(BatterySnapshot.read(this))
+            },margin())
+        } else {
+            content.addView(metric("Last manual measurement",if(end>start) "Completed" else "Not started",if(end>start) "Review the measured FCC above; start a new run to replace it." else "Requires unplugged discharging and readable charge-counter data."),margin())
+            content.addView(action("Start manual measurement"){
+                val now=BatterySnapshot.read(this)
+                if(now.status!="Discharging" || now.source!="Battery") Toast.makeText(this,"Unplug the charger and wait for Discharging status.",Toast.LENGTH_LONG).show()
+                else if(now.level==null || now.chargeCounterUah==null || now.chargeCounterUah<=0) Toast.makeText(this,"This phone is not exposing a usable charge-counter reading; this discharge method cannot calculate capacity on this device.",Toast.LENGTH_LONG).show()
+                else {
+                    val time=System.currentTimeMillis();store.addSample(now,time)
+                    prefs.edit().putLong("capacity_test_start",time).putLong("capacity_test_end",0L).putBoolean("capacity_test_active",true).apply()
+                    Toast.makeText(this,"Manual measurement started. Continue normal unplugged use and collect at least 8 distinct samples across 30% discharge and 30 minutes.",Toast.LENGTH_LONG).show()
+                    render(now)
+                }
+            },margin())
+        }
+        content.addView(metric("Measurement acceptance criteria","8+ distinct SOC samples • 30%+ discharge • 30+ minutes","Requires real charge-counter readings and a consistent discharge trend. No estimate is produced when checks fail."),margin())
+        content.addView(txt("Health % is calculated only when both rated/design capacity and measured full-charge capacity are available. If this device does not expose charge-counter data, the app will say so instead of inventing a result. The estimate is not a laboratory measurement.",10f,0xFF94A3B8.toInt()))
     }
     private fun history() {
         content.addView(title("Battery history • 24 hours"))
