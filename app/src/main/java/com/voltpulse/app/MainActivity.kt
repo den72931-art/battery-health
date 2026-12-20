@@ -1,4 +1,6 @@
 package com.voltpulse.app
+
+import com.voltpulse.app.diagnostics.BatteryDiagnosticsRepository
 import android.Manifest
 import android.app.Activity
 import android.app.NotificationChannel
@@ -26,6 +28,7 @@ class MainActivity : Activity() {
     private val tabViews=linkedMapOf<String,TextView>()
     private lateinit var store:HistoryStore
     private lateinit var prefs:android.content.SharedPreferences
+    private lateinit var diagnosticsRepository: BatteryDiagnosticsRepository
     private var tab="Dashboard"
     private var fahrenheit=false
     private var lastSource="Battery"
@@ -61,6 +64,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         store=HistoryStore(this)
+        diagnosticsRepository=BatteryDiagnosticsRepository.createDefault(this)
         prefs=getSharedPreferences("volt_pulse_settings",MODE_PRIVATE)
         lastSource=prefs.getString("last_source","Battery") ?: "Battery"
         window.statusBarColor=0xFF05070A.toInt()
@@ -203,16 +207,20 @@ class MainActivity : Activity() {
     }
     private fun health(s:BatterySnapshot) {
         content.addView(title("Battery health & measured capacity"))
-        val hardware=BatteryHealthDiagnostics.readHardwareMetrics(this)
+        val diagnostics=diagnosticsRepository.read()
+        val bmsDesignCapacity=diagnostics.designCapacityUah.value
+        val bmsFullChargeCapacity=diagnostics.fullChargeCapacityUah.value
+        val hardwareCycleCount=diagnostics.cycleCount.value
         val testStart=prefs.getLong("capacity_test_start",0L)
         val testEnd=prefs.getLong("capacity_test_end",0L)
         val estimate=if(testStart>0L && testEnd>testStart) BatteryHealthDiagnostics.estimateFullChargeCapacity(store.samplesSince(testStart),testStart,testEnd) else null
-        val fullCapacity=hardware.fullChargeCapacityUah ?: estimate?.fullChargeCapacityUah
+        val fullCapacity=bmsFullChargeCapacity ?: estimate?.fullChargeCapacityUah
         val manualDesignCapacity=prefs.getLong("manual_design_capacity_mah",0L).takeIf{it in 100L..30000L}?.times(1000L)
-        val designCapacity=hardware.designCapacityUah ?: manualDesignCapacity
-        val designSource=if(hardware.designCapacityUah!=null) "Device BMS/kernel value" else if(manualDesignCapacity!=null) "Manually entered rated capacity" else "Enter the battery's rated capacity below"
+        val designCapacity=bmsDesignCapacity ?: manualDesignCapacity
+        val designSource=if(bmsDesignCapacity!=null) "Device-reported ${diagnostics.designCapacityUah.source}" else if(manualDesignCapacity!=null) "Manually entered rated capacity" else "Enter the battery's rated capacity below"
         val fullSource=when {
-            hardware.fullChargeCapacityUah!=null -> "Actual BMS/kernel reading"
+            bmsFullChargeCapacity!=null -> "Direct reading • ${diagnostics.fullChargeCapacityUah.source}"
+            diagnostics.fullChargeCapacityUah.status.name=="PERMISSION_REQUIRED" -> "OEM diagnostic permission required"
             estimate!=null -> "VoltPulse discharge-test estimate • ${estimate.socSpanPercent}% SOC span, ${estimate.sampleCount} samples"
             else -> "Unavailable — complete a manual discharge measurement"
         }
@@ -220,17 +228,16 @@ class MainActivity : Activity() {
         content.addView(metric("Android-reported fault flag",if(s.health=="Good") "No fault reported" else s.health,"System status only; not a battery-health test or rating"),margin())
         content.addView(metric("Design capacity",designCapacity?.let{"%.0f mAh".format(it/1000.0)} ?: "Not entered",designSource),margin())
         content.addView(metric("Full-charge capacity",fullCapacity?.let{"%.0f mAh".format(it/1000.0)} ?: "Unavailable",fullSource),margin())
-        val healthLabel=if(hardware.fullChargeCapacityUah!=null) "Capacity ratio (BMS)" else if(estimate!=null) "Capacity ratio (estimate)" else "Capacity health"
+        val healthLabel=if(bmsFullChargeCapacity!=null) "Capacity ratio (BMS/OEM)" else if(estimate!=null) "Capacity ratio (estimate)" else "Capacity health"
         content.addView(metric(healthLabel,healthPercent?.let{"$it%"} ?: "Not measured","Calculated only when design capacity and full-charge capacity are both available"),margin())
-        content.addView(metric("Hardware cycle count",hardware.cycleCount?.toString() ?: "Unavailable","Lifetime value only when exposed by device hardware"),margin())
+        content.addView(metric("Hardware cycle count",hardwareCycleCount?.toString() ?: "Unavailable","Lifetime value only when exposed by device hardware"),margin())
         val confidence=when {
-            hardware.fullChargeCapacityUah!=null -> "High • direct BMS/kernel reading"
+            bmsFullChargeCapacity!=null -> "Direct hardware/OEM reading • source tracked"
             estimate!=null -> "Estimated • discharge observations"
             else -> "Unavailable • insufficient device data"
         }
         content.addView(metric("Measurement confidence",confidence,"Identifies the source; estimates are not factory calibration"),margin())
         content.addView(txt("No Good/Best rating is shown without a valid capacity measurement. Passing the data checks does not prove laboratory accuracy; results can vary with gauge calibration, temperature and device load.",11f,0xFF94A3B8.toInt()))
-        if(hardware.readableNodes.isNotEmpty()) content.addView(txt("Readable battery data nodes: "+hardware.readableNodes.size,10f,0xFF64748B.toInt()))
         manualCapacityMeasurementPanel(s)
     }
     private fun manualCapacityMeasurementPanel(s:BatterySnapshot) {
