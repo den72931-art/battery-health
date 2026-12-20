@@ -34,7 +34,7 @@ Native Kotlin Android battery diagnostics app (Android 8.0+).
 
 ## Charging animation gallery
 - Settings includes eight selectable charging animation styles: Classic Glow, Futuristic Ring, Battery Fill, Bubble Style, Liquid Flow, Energy Ring, Minimal Circle, and Cute Mascot.
-- Use **Preview selected animation** to view the selected style. The selection is stored locally.
+- Settings renders eight animated style tiles and a live preview in the same tab; selecting a tile refreshes the in-tab preview. A separate full-screen preview is also available. The selection is stored locally.
 - When enabled, connecting a charger posts a VoltPulse notification. Tap it to open the selected animation screen; disconnecting power closes that screen.
 - Android does not allow a normal third-party app to replace the system charging animation or reliably force a full-screen activity over the lock screen. This feature uses a user-tappable notification instead.
 - Notification delivery depends on Android notification permission and device settings.
