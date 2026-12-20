@@ -25,7 +25,7 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.widget.*
-import java.text.DateFormat
+import java.io.ByteArrayOutputStream\nimport java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 
@@ -353,7 +353,7 @@ class MainActivity : ComponentActivity() {
             val temp=m.averageTemperatureC?.let{" • avg %.1f °C".format(it)} ?: ""
             content.addView(metric("${session.type} • $duration",levelText,"$endLabel • $rateLabel: $rate$mah$temp • ${m.sampleCount} samples"),margin())
         }
-        content.addView(action("Export history as CSV"){exportCsv()})
+        content.addView(action("Export history as CSV"){exportCsv()},margin())\n        content.addView(action("Import history from CSV"){importCsv()},margin())\n        content.addView(txt("Import adds records to this phone. Existing matching records are skipped; current history is never erased.",10f,0xFF94A3B8.toInt()))
         content.addView(txt("Rates are calculated from recorded device readings, not estimated from charger labels. Gaps, small level changes or missing charge-counter data are reported as insufficient.",10f,0xFF64748B.toInt()))
         content.addView(txt("Up to 30 days of local samples are retained.",10f,0xFF64748B.toInt()))
     }
@@ -506,13 +506,53 @@ class MainActivity : ComponentActivity() {
         val i=Intent(Intent.ACTION_CREATE_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="text/csv";putExtra(Intent.EXTRA_TITLE,"VoltPulse-history.csv")}
         startActivityForResult(i,702)
     }
+    private fun importCsv(){
+        val i=Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="text/*";addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)}
+        startActivityForResult(i,703)
+    }
+    private fun readCsv(uri:Uri):String {
+        val bytes=contentResolver.openInputStream(uri)?.use { input ->
+            val output=ByteArrayOutputStream()
+            val buffer=ByteArray(8192)
+            var total=0
+            while(true){
+                val count=input.read(buffer)
+                if(count<0)break
+                total+=count
+                require(total<=20*1024*1024){"CSV file is larger than the 20 MB import limit."}
+                output.write(buffer,0,count)
+            }
+            output.toByteArray()
+        } ?: error("Could not open the selected CSV file.")
+        return String(bytes,Charsets.UTF_8)
+    }
     @Deprecated("Legacy result API supports minSdk 26")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
-        if(requestCode==702 && resultCode==RESULT_OK){
-            val uri:Uri=data?.data ?: return
-            try{contentResolver.openOutputStream(uri)?.bufferedWriter()?.use{it.write(store.exportCsv())};Toast.makeText(this,"CSV export saved",Toast.LENGTH_SHORT).show()}
-            catch(e:Exception){Toast.makeText(this,"Export failed",Toast.LENGTH_LONG).show()}
+        if(resultCode!=RESULT_OK)return
+        val uri:Uri=data?.data ?: return
+        if(requestCode==702){
+            try{
+                val output=contentResolver.openOutputStream(uri) ?: error("Could not create the selected file.")
+                output.bufferedWriter().use{it.write(store.exportCsv())}
+                Toast.makeText(this,"CSV export saved",Toast.LENGTH_SHORT).show()
+            }catch(e:Exception){Toast.makeText(this,"Export failed: ${e.message}",Toast.LENGTH_LONG).show()}
+        }else if(requestCode==703){
+            try{
+                val csv=readCsv(uri)
+                val preview=HistoryCsvCodec.parse(csv)
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Import VoltPulse history?")
+                    .setMessage("Found ${preview.samples.size} battery samples and ${preview.sessions.size} power sessions.\n\nImport will add these records. Exact duplicates will be skipped. Existing history will not be deleted.")
+                    .setNegativeButton("Cancel",null)
+                    .setPositiveButton("Import"){_,_->
+                        try{
+                            val result=store.importCsv(csv)
+                            Toast.makeText(this,"Imported ${result.importedSamples} samples and ${result.importedSessions} sessions; skipped ${result.skippedDuplicates} duplicates.",Toast.LENGTH_LONG).show()
+                            if(uiState.selectedTab=="History")render(BatterySnapshot.read(this))
+                        }catch(e:Exception){Toast.makeText(this,"Import failed: ${e.message}",Toast.LENGTH_LONG).show()}
+                    }.show()
+            }catch(e:Exception){Toast.makeText(this,"Import rejected: ${e.message}",Toast.LENGTH_LONG).show()}
         }
     }
     private fun metric(name:String,value:String,hint:String):LinearLayout{
