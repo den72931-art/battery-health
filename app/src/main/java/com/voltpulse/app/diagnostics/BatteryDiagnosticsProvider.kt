@@ -11,14 +11,8 @@ import android.content.Context
  */
 interface BatteryDiagnosticsProvider {
     val providerId: String
-
-    /** Higher-priority providers are queried first (OEM before Android fallback). */
     val priority: Int
-
-    /** Return false when this provider is not applicable to the current device. */
     fun isSupported(context: Context): Boolean
-
-    /** Read one snapshot. Throwing is safe; the repository converts failures to explicit errors. */
     fun read(context: Context): BatteryDiagnosticsSnapshot
 }
 
@@ -51,5 +45,27 @@ data class BatteryDiagnosticsSnapshot(
             fullChargeCapacityUah = DiagnosticMetric.unavailable("µAh", detail = detail),
             cycleCount = DiagnosticMetric.unavailable("cycles", detail = detail)
         )
+
+        fun failed(providerId: String, error: Throwable) = BatteryDiagnosticsSnapshot(
+            batteryLevelPercent = failure("%", providerId, error),
+            chargingState = failure("state", providerId, error),
+            powerSource = failure("source", providerId, error),
+            voltageMv = failure("mV", providerId, error),
+            currentNowUa = failure("µA", providerId, error),
+            chargeCounterUah = failure("µAh", providerId, error),
+            temperatureCelsius = failure("°C", providerId, error),
+            chemistry = failure("text", providerId, error),
+            androidHealthFlag = failure("system flag", providerId, error),
+            designCapacityUah = failure("µAh", providerId, error),
+            fullChargeCapacityUah = failure("µAh", providerId, error),
+            cycleCount = failure("cycles", providerId, error)
+        )
+
+        private fun <T : Any> failure(unit: String, providerId: String, error: Throwable) =
+            DiagnosticMetric.unavailable<T>(
+                unit = unit,
+                status = MetricStatus.ERROR,
+                detail = "${providerId} failed (${error.javaClass.simpleName})."
+            )
     }
 }
