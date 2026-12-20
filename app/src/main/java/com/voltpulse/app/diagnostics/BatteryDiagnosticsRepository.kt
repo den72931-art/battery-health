@@ -15,12 +15,20 @@ class BatteryDiagnosticsRepository(
 
     fun read(): BatteryDiagnosticsSnapshot {
         val snapshots = orderedProviders.mapNotNull { provider ->
-            val supported = runCatching { provider.isSupported(appContext) }.getOrDefault(false)
+            val supported = try {
+                provider.isSupported(appContext)
+            } catch (error: Throwable) {
+                return@mapNotNull BatteryDiagnosticsSnapshot.failed(provider.providerId, error)
+            }
+
             if (!supported) {
                 null
             } else {
-                runCatching { provider.read(appContext) }
-                    .getOrElse { BatteryDiagnosticsSnapshot.failed(provider.providerId, it) }
+                try {
+                    provider.read(appContext)
+                } catch (error: Throwable) {
+                    BatteryDiagnosticsSnapshot.failed(provider.providerId, error)
+                }
             }
         }
 
@@ -48,7 +56,7 @@ class BatteryDiagnosticsRepository(
     }
 
     companion object {
-        /** Default configuration today; add an OEM provider here only after official access is granted. */
+        /** Add an OEM provider here only after official access is granted. */
         fun createDefault(context: Context): BatteryDiagnosticsRepository =
             BatteryDiagnosticsRepository(
                 context,
