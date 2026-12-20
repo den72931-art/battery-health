@@ -330,7 +330,6 @@ class MainActivity : ComponentActivity() {
         ))
         content.addView(dataCard, margin())
 
-        content.addView(title("Measure battery capacity"))
         manualCapacityMeasurementPanel(s)
     }
     private fun manualCapacityMeasurementPanel(s:BatterySnapshot) {
