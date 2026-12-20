@@ -12,7 +12,8 @@ Native Kotlin Android battery diagnostics app (Android 8.0+).
 - Optional foreground-service background monitoring with an ongoing notification and 30-second sampling.
 - Trend-based charging speed, configurable charge-target ETA, discharge rate, and estimated remaining time when enough recent samples exist. Session averages are calculated from recorded sample windows; mAh/hour is omitted when charge-counter readings are missing or inconsistent.
 - Charging/discharging session rates require at least five minutes of usable samples, a measurable level change, and no large sampling gap. Screen-on/off comparisons require at least ten minutes of valid samples per state. Missing data is labelled insufficient rather than guessed.
-- Local preferences and device-only storage.\n- Provider-based diagnostics architecture with per-metric provenance, explicit unsupported/permission/error states, and an OEM integration contract for future authorized Itel/Transsion SDK or system-service access. See [OEM diagnostics architecture](docs/OEM_DIAGNOSTICS_ARCHITECTURE.md).
+- Local preferences and device-only storage.
+- Provider-based diagnostics architecture with per-metric provenance, explicit unsupported/permission/error states, and an OEM integration contract for future authorized Itel/Transsion SDK or system-service access. See [OEM diagnostics architecture](docs/OEM_DIAGNOSTICS_ARCHITECTURE.md).
 
 ## Installing app updates without uninstalling
 - The Android application ID is permanently `com.voltpulse.app`; do not change it for normal updates.
