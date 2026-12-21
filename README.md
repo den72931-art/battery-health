@@ -18,7 +18,7 @@ Native Kotlin Android battery diagnostics app (Android 8.0+).
 
 ## Installing app updates without uninstalling
 - The Android application ID is permanently `com.voltpulse.app`; do not change it for normal updates.
-- Every update must increase `versionCode` and keep the same signing key. The current app version is `0.8.2` (versionCode 12).
+- Every update must increase `versionCode` and keep the same signing key. The current app version is `0.8.3` (versionCode 13).
 - GitHub Actions requires the four `VOLTPULSE_*` repository Actions secrets and fails rather than creating an APK with a temporary key.
 - Create one long-lived Android upload keystore and store its Base64 contents as `VOLTPULSE_KEYSTORE_BASE64`, plus `VOLTPULSE_KEYSTORE_PASSWORD`, `VOLTPULSE_KEY_ALIAS`, and `VOLTPULSE_KEY_PASSWORD` in GitHub repository Actions secrets. Never commit or share the keystore or passwords.
 - Keep the keystore backed up securely. Losing it prevents signing compatible updates to installations signed with that key.
@@ -35,9 +35,9 @@ Native Kotlin Android battery diagnostics app (Android 8.0+).
 ## Charging animation gallery
 - Settings includes eight selectable charging animation styles: Classic Glow, Futuristic Ring, Battery Fill, Bubble Style, Liquid Flow, Energy Ring, Minimal Circle, and Cute Mascot.
 - Settings renders eight animated style tiles and a live preview in the same tab; selecting a tile refreshes the in-tab preview. A separate full-screen preview is also available. The selection is stored locally.
-- When enabled, connecting a charger posts a VoltPulse notification. Tap it to open the selected animation screen; disconnecting power closes that screen.
-- Android does not allow a normal third-party app to replace the system charging animation or reliably force a full-screen activity over the lock screen. This feature uses a user-tappable notification instead.
-- Notification delivery depends on Android notification permission and device settings.
+- When enabled, connecting a charger starts a foreground service and displays the selected animation in a full-screen `TYPE_APPLICATION_OVERLAY` window after the user grants Android's **Display over other apps** permission in Settings. The screen wakes briefly; tapping the overlay closes it. Disconnecting power removes the overlay and stops the service.
+- If overlay permission is not granted, or the device blocks overlay display on its keyguard, VoltPulse falls back to a user-tappable charging notification. The overlay is an app window, not a protected system/keyguard window, and it does not replace Itel's original system charging animation.
+- Overlay visibility on the lock screen must be verified on the target device/firmware; Android and OEM keyguard policy can hide application overlays.
 
 ## Background monitoring
 Enable **Settings → Background monitoring** to keep sampling after leaving the app. Android displays an ongoing notification while the service is active. The service can still be stopped by system or manufacturer battery-management policies; continuous operation is not guaranteed on every device. Disable the setting to stop it.
