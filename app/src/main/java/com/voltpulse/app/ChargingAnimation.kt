@@ -115,6 +115,8 @@ class ChargingAnimationActivity : Activity() {
             setPadding(0, 18, 0, 0)
         })
         setContentView(root)
+        // If this Activity actually opened, remove the receiver's safety-net notification.
+        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(ChargingAnimationReceiver.NOTIFICATION_ID)
         val filter = android.content.IntentFilter().apply {
             addAction(Intent.ACTION_BATTERY_CHANGED)
             addAction(Intent.ACTION_POWER_DISCONNECTED)
@@ -280,16 +282,17 @@ class ChargingAnimationReceiver : BroadcastReceiver() {
             val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
             val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
             if (keyguard.isKeyguardLocked || !power.isInteractive) {
+                // Keep a user-visible fallback ready: some Android/OEM builds silently block
+                // background Activity launches without throwing an exception.
+                postFallbackNotification(context)
                 try {
-                    // SYSTEM_ALERT_WINDOW grants the Android background-activity-start exemption.
-                    // The Activity's showWhenLocked/turnScreenOn flags place the animation over keyguard.
                     val screen = Intent(context, ChargingAnimationActivity::class.java).addFlags(
                         Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
                     )
                     context.startActivity(screen)
                     return
                 } catch (_: Exception) {
-                    // If this device blocks the Activity route, try the application-overlay service.
+                    // The fallback notification remains available if the Activity cannot launch.
                 }
             }
             try {
