@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -15,7 +16,11 @@ import android.graphics.RectF
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.IBinder
+import android.os.PowerManager
 import android.view.Gravity
+import android.view.WindowManager
+import android.graphics.PixelFormat
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -262,9 +267,28 @@ class ChargingAnimationView(context: Context, private val style: ChargingAnimati
 
 class ChargingAnimationReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_POWER_CONNECTED) return
         val prefs = context.getSharedPreferences("volt_pulse_settings", Context.MODE_PRIVATE)
-        if (!prefs.getBoolean("charging_animation_enabled", true)) return
+        if (intent.action == Intent.ACTION_POWER_DISCONNECTED) {
+            context.stopService(Intent(context, ChargingOverlayService::class.java))
+            (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIFICATION_ID)
+            return
+        }
+        if (intent.action != Intent.ACTION_POWER_CONNECTED || !prefs.getBoolean("charging_animation_enabled", true)) return
+
+        val overlayAllowed = Build.VERSION.SDK_INT < 23 || android.provider.Settings.canDrawOverlays(context)
+        if (overlayAllowed && prefs.getBoolean("charging_overlay_enabled", true)) {
+            try {
+                val service = Intent(context, ChargingOverlayService::class.java).setAction(ChargingOverlayService.ACTION_SHOW)
+                if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(service) else context.startService(service)
+                return
+            } catch (_: Exception) {
+                // Fall through to the user-tappable notification if the device blocks the overlay service.
+            }
+        }
+        postFallbackNotification(context)
+    }
+
+    private fun postFallbackNotification(context: Context) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Charging animation", NotificationManager.IMPORTANCE_DEFAULT))
@@ -283,8 +307,143 @@ class ChargingAnimationReceiver : BroadcastReceiver() {
         }
         manager.notify(NOTIFICATION_ID, notification)
     }
+
     companion object {
         const val CHANNEL_ID = "volt_pulse_charging_animation"
         const val NOTIFICATION_ID = 82
+    }
+}
+
+/**
+ * User-authorized TYPE_APPLICATION_OVERLAY charging screen.
+ * It is intentionally a normal app overlay, never a protected keyguard/system window.
+ */
+class ChargingOverlayService : Service() {
+    private var windowManager: WindowManager? = null
+    private var overlay: LinearLayout? = null
+    private var animation: ChargingAnimationView? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP || !isPowerConnected()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (Build.VERSION.SDK_INT >= 23 && !android.provider.Settings.canDrawOverlays(this)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        startForeground(FOREGROUND_ID, buildForegroundNotification())
+        showOverlay()
+        return START_STICKY
+    }
+
+    private fun isPowerConnected(): Boolean {
+        val battery = registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val status = battery?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val plugged = battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+        return status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL || plugged != 0
+    }
+
+    private fun buildForegroundNotification(): Notification {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) {
+            manager.createNotificationChannel(NotificationChannel(FOREGROUND_CHANNEL, "Charging display", NotificationManager.IMPORTANCE_LOW))
+        }
+        val open = PendingIntent.getActivity(this, 821, Intent(this, ChargingAnimationActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        return if (Build.VERSION.SDK_INT >= 26) {
+            Notification.Builder(this, FOREGROUND_CHANNEL)
+                .setSmallIcon(android.R.drawable.ic_lock_idle_charging)
+                .setContentTitle("VoltPulse charging display is active")
+                .setContentText("Tap to open the full animation")
+                .setContentIntent(open).setOngoing(true).setCategory(Notification.CATEGORY_SERVICE).build()
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this).setSmallIcon(android.R.drawable.ic_lock_idle_charging)
+                .setContentTitle("VoltPulse charging display is active")
+                .setContentText("Tap to open the full animation").setContentIntent(open).setOngoing(true).build()
+        }
+    }
+
+    private fun showOverlay() {
+        if (overlay != null) return
+        val prefs = getSharedPreferences("volt_pulse_settings", MODE_PRIVATE)
+        val style = ChargingAnimationStyle.fromName(prefs.getString("charging_animation_style", null))
+        val battery = registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val raw = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, 50) ?: 50
+        val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        val level = if (scale > 0) raw * 100 / scale else 50
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(28, 48, 28, 36)
+            setBackgroundColor(0xF205070A.toInt())
+            isClickable = true
+            setOnClickListener { stopSelf() }
+        }
+        root.addView(TextView(this).apply {
+            text = "VOLTPULSE  •  CHARGING"
+            textSize = 12f
+            letterSpacing = 0.18f
+            gravity = Gravity.CENTER
+            setTextColor(0xFF94A3B8.toInt())
+        }, LinearLayout.LayoutParams(-1, -2))
+        animation = ChargingAnimationView(this, style).apply { this.level = level }
+        root.addView(animation, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(TextView(this).apply {
+            text = "$level%  •  ${style.title}"
+            textSize = 22f
+            gravity = Gravity.CENTER
+            setTextColor(0xFFFFFFFF.toInt())
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }, LinearLayout.LayoutParams(-1, -2))
+        root.addView(TextView(this).apply {
+            text = "Tap anywhere to close"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(0xFF34D399.toInt())
+            setPadding(0, 22, 0, 0)
+        }, LinearLayout.LayoutParams(-1, -2))
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.CENTER }
+        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        try {
+            windowManager?.addView(root, params)
+            overlay = root
+            @Suppress("DEPRECATION")
+            val power = getSystemService(POWER_SERVICE) as PowerManager
+            val wakeLock = power.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "VoltPulse:ChargingOverlay")
+            wakeLock.acquire(3500L)
+        } catch (_: Exception) {
+            stopSelf()
+        }
+    }
+
+    override fun onDestroy() {
+        try { overlay?.let { windowManager?.removeView(it) } } catch (_: Exception) { }
+        overlay = null
+        animation?.stop()
+        animation = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        super.onDestroy()
+    }
+
+    companion object {
+        const val ACTION_SHOW = "com.voltpulse.app.action.SHOW_CHARGING_OVERLAY"
+        const val ACTION_STOP = "com.voltpulse.app.action.STOP_CHARGING_OVERLAY"
+        const val FOREGROUND_ID = 83
+        const val FOREGROUND_CHANNEL = "volt_pulse_charging_overlay_service"
     }
 }
