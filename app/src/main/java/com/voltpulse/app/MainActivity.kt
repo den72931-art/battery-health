@@ -92,7 +92,7 @@ class MainActivity : ComponentActivity() {
         }
         viewModel.updateSnapshot(BatterySnapshot.read(this))
     }
-    override fun onResume(){super.onResume();handler.removeCallbacks(ticker);handler.post(ticker)}
+    override fun onResume(){super.onResume();if(::prefs.isInitialized && uiState.selectedTab=="Settings")render(BatterySnapshot.read(this));handler.removeCallbacks(ticker);handler.post(ticker)}
     override fun onPause(){handler.removeCallbacks(ticker);super.onPause()}
     override fun onDestroy(){handler.removeCallbacks(ticker);store.close();super.onDestroy()}
 
@@ -659,7 +659,20 @@ class MainActivity : ComponentActivity() {
         overlayCard.addView(txt("Allow VoltPulse to show your selected animation over the lock screen when a charger is connected.", 12f, 0xFFCBD5E1.toInt()))
         val overlayAllowed = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)
         overlayCard.addView(txt(if (overlayAllowed) "Overlay permission: Allowed" else "Overlay permission: Not granted", 12f, if (overlayAllowed) 0xFF34D399.toInt() else 0xFFFBBF24.toInt(), true))
-        toggle("Show animation over lock screen", "charging_overlay_enabled", true)
+        val overlaySwitchRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        overlaySwitchRow.addView(txt("Show animation over lock screen", 13f, 0xFFFFFFFF.toInt()), LinearLayout.LayoutParams(0, -2, 1f))
+        overlaySwitchRow.addView(Switch(this@MainActivity).apply {
+            isChecked = prefs.getBoolean("charging_overlay_enabled", true) && overlayAllowed
+            setOnCheckedChangeListener { _, enabled ->
+                if (enabled && Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this@MainActivity)) {
+                    isChecked = false
+                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                } else {
+                    prefs.edit().putBoolean("charging_overlay_enabled", enabled).apply()
+                }
+            }
+        })
+        overlayCard.addView(overlaySwitchRow)
         overlayCard.addView(action(if (overlayAllowed) "Overlay permission settings" else "Enable lock-screen display") {
             if (Build.VERSION.SDK_INT >= 23) {
                 startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
