@@ -22,6 +22,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.widget.*
@@ -653,7 +654,18 @@ class MainActivity : ComponentActivity() {
         content.addView(rows)
         content.addView(title("When charger is connected"))
         toggle("Enable VoltPulse charging display", "charging_animation_enabled", true)
-        content.addView(txt("Charging display: when you connect power, open the VoltPulse animation from its notification. A dedicated lock-screen overlay is not enabled in this build yet; it needs a separate permission flow and testing on this phone. VoltPulse will not replace Itel's original system charging animation.", 10f, 0xFF94A3B8.toInt()))
+        val overlayCard = card()
+        overlayCard.addView(txt("LOCK-SCREEN DISPLAY", 10f, 0xFF34D399.toInt(), true))
+        overlayCard.addView(txt("Allow VoltPulse to show your selected animation over the lock screen when a charger is connected.", 12f, 0xFFCBD5E1.toInt()))
+        val overlayAllowed = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)
+        overlayCard.addView(txt(if (overlayAllowed) "Overlay permission: Allowed" else "Overlay permission: Not granted", 12f, if (overlayAllowed) 0xFF34D399.toInt() else 0xFFFBBF24.toInt(), true))
+        overlayCard.addView(action(if (overlayAllowed) "Overlay permission settings" else "Enable lock-screen display") {
+            if (Build.VERSION.SDK_INT >= 23) {
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            }
+        })
+        content.addView(overlayCard, margin())
+        content.addView(txt("The lock-screen animation uses Android's user-approved overlay permission. It does not replace Itel's protected system charging animation; if the device firmware hides overlays on its keyguard, Android/device policy may still prevent it.", 10f, 0xFF94A3B8.toInt()))
     }
 
     private fun backgroundMonitoringToggle(){
