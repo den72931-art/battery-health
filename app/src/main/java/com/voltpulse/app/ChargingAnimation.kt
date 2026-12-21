@@ -277,12 +277,27 @@ class ChargingAnimationReceiver : BroadcastReceiver() {
 
         val overlayAllowed = Build.VERSION.SDK_INT < 23 || android.provider.Settings.canDrawOverlays(context)
         if (overlayAllowed && prefs.getBoolean("charging_overlay_enabled", true)) {
+            val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
+            if (keyguard.isKeyguardLocked || !power.isInteractive) {
+                try {
+                    // SYSTEM_ALERT_WINDOW grants the Android background-activity-start exemption.
+                    // The Activity's showWhenLocked/turnScreenOn flags place the animation over keyguard.
+                    val screen = Intent(context, ChargingAnimationActivity::class.java).addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    )
+                    context.startActivity(screen)
+                    return
+                } catch (_: Exception) {
+                    // If this device blocks the Activity route, try the application-overlay service.
+                }
+            }
             try {
                 val service = Intent(context, ChargingOverlayService::class.java).setAction(ChargingOverlayService.ACTION_SHOW)
                 if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(service) else context.startService(service)
                 return
             } catch (_: Exception) {
-                // Fall through to the user-tappable notification if the device blocks the overlay service.
+                // Fall through to the user-tappable notification if the device blocks both routes.
             }
         }
         postFallbackNotification(context)
