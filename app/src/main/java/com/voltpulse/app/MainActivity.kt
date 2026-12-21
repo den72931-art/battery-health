@@ -659,6 +659,7 @@ class MainActivity : ComponentActivity() {
         overlayCard.addView(txt("Allow VoltPulse to show your selected animation over the lock screen when a charger is connected.", 12f, 0xFFCBD5E1.toInt()))
         val overlayAllowed = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)
         overlayCard.addView(txt(if (overlayAllowed) "Overlay permission: Allowed" else "Overlay permission: Not granted", 12f, if (overlayAllowed) 0xFF34D399.toInt() else 0xFFFBBF24.toInt(), true))
+        toggle("Show animation over lock screen", "charging_overlay_enabled", true)
         overlayCard.addView(action(if (overlayAllowed) "Overlay permission settings" else "Enable lock-screen display") {
             if (Build.VERSION.SDK_INT >= 23) {
                 startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
