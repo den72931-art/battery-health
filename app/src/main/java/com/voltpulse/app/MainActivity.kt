@@ -653,7 +653,7 @@ class MainActivity : ComponentActivity() {
         content.addView(rows)
         content.addView(title("When charger is connected"))
         toggle("Enable VoltPulse charging display", "charging_animation_enabled", true)
-        content.addView(txt("Android may block an app from opening a screen over the lock screen in the background. The charging notification remains the reliable fallback. We will only request overlay access if the device supports the chosen lock-screen overlay route; it cannot replace Itel's protected system animation.", 10f, 0xFF94A3B8.toInt()))
+        content.addView(txt("Charging display: when you connect power, open the VoltPulse animation from its notification. A dedicated lock-screen overlay is not enabled in this build yet; it needs a separate permission flow and testing on this phone. VoltPulse will not replace Itel's original system charging animation.", 10f, 0xFF94A3B8.toInt()))
     }
 
     private fun backgroundMonitoringToggle(){
@@ -757,7 +757,29 @@ class MainActivity : ComponentActivity() {
     private fun title(s:String)=txt(s,18f,0xFFFFFFFF.toInt(),true).apply{setPadding(dp(2),dp(12),dp(2),dp(12))}
     private fun card()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(14),dp(14),dp(14),dp(14));background=android.graphics.drawable.GradientDrawable().apply{setColor(0xFF141923.toInt());cornerRadius=dp(20).toFloat();setStroke(dp(1),0xFF273244.toInt())}}
     private fun txt(s:String,size:Float,color:Int,bold:Boolean=false)=TextView(this).apply{text=s;textSize=size;setTextColor(color);if(bold)typeface=android.graphics.Typeface.DEFAULT_BOLD;setPadding(0,dp(3),0,dp(3))}
-    private fun action(s:String,run:()->Unit)=Button(this).apply{text=s;setOnClickListener{run()}}
+    private fun action(s:String,run:()->Unit)=Button(this).apply{
+        text=s
+        isAllCaps=false
+        textSize=14f
+        typeface=android.graphics.Typeface.DEFAULT_BOLD
+        setTextColor(0xFFF8FAFC.toInt())
+        minHeight=dp(54)
+        minimumHeight=dp(54)
+        setPadding(dp(18),dp(12),dp(18),dp(12))
+        val secondary=s.contains("cancel",ignoreCase=true)
+        background=android.graphics.drawable.GradientDrawable().apply{
+            cornerRadius=dp(16).toFloat()
+            if(secondary){
+                setColor(0xFF1B2431.toInt())
+                setStroke(dp(1),0xFF334155.toInt())
+            }else{
+                setColor(0xFF0D9F75.toInt())
+                setStroke(dp(1),0xFF34D399.toInt())
+            }
+        }
+        elevation=dp(2).toFloat()
+        setOnClickListener{run()}
+    }
     private fun margin()=LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)}
     private fun dp(v:Int)=(v*resources.displayMetrics.density).toInt()
 }
