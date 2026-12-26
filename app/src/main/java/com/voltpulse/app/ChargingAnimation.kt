@@ -523,10 +523,13 @@ class ChargingAnimationView(context: Context, private val style: ChargingAnimati
 
 object ChargingAnimationDispatcher {
     private const val DEDUP_WINDOW_MS = 2_000L
+    private const val DISCONNECT_DEBOUNCE_MS = 700L
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     @Volatile
     private var lastConnectElapsedMs = 0L
     @Volatile
     private var lastPluggedState: Boolean? = null
+    private var pendingDisconnect: Runnable? = null
 
     fun shouldDispatchConnect(nowElapsedMs: Long, previousElapsedMs: Long): Boolean =
         previousElapsedMs == 0L || nowElapsedMs - previousElapsedMs >= DEDUP_WINDOW_MS
@@ -535,6 +538,15 @@ object ChargingAnimationDispatcher {
         previousPlugged == false && currentPlugged -> Intent.ACTION_POWER_CONNECTED
         previousPlugged == true && !currentPlugged -> Intent.ACTION_POWER_DISCONNECTED
         else -> null
+    }
+
+    fun shouldStartOverlayImmediately(action: String?): Boolean =
+        action == ChargingOverlayService.ACTION_SHOW || action == ChargingOverlayService.ACTION_PREVIEW
+
+    fun canUseFullScreenIntent(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < 34) return true
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        return runCatching { manager.canUseFullScreenIntent() }.getOrDefault(false)
     }
 
     fun handleBatteryChanged(context: Context, intent: Intent, trigger: String = "battery-changed") {
@@ -560,100 +572,162 @@ object ChargingAnimationDispatcher {
         }
     }
 
+    private fun wakeScreenBriefly(context: Context): Boolean = runCatching {
+        val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        if (power.isInteractive) return false
+        @Suppress("DEPRECATION")
+        val lock = power.newWakeLock(
+            PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+            "VoltPulse:ChargingWake"
+        )
+        lock.setReferenceCounted(false)
+        lock.acquire(3500L)
+        true
+    }.getOrDefault(false)
+
+    private fun isCurrentlyPlugged(context: Context): Boolean {
+        val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val status = battery?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val plugged = battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+        return plugged != 0 || status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+    }
+
+    /**
+     * Fires the exact lock-screen / overlay dispatch path without modifying plug state,
+     * so users can test lock-screen behavior directly from Settings.
+     */
+    fun triggerLockScreenTest(context: Context) {
+        dispatchConnect(context.applicationContext, trigger = "lockscreen-test", bypassEnabledCheck = true)
+    }
+
     fun handlePowerEvent(context: Context, action: String?, trigger: String = "broadcast") {
-        val prefs = context.getSharedPreferences(ChargingAnimationPreferences.PREFS_NAME, Context.MODE_PRIVATE)
+        val appContext = context.applicationContext
         when (action) {
             Intent.ACTION_POWER_DISCONNECTED -> {
                 lastConnectElapsedMs = 0L
                 lastPluggedState = false
-                context.stopService(Intent(context, ChargingOverlayService::class.java))
-                (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-                    .cancel(ChargingAnimationReceiver.NOTIFICATION_ID)
-                ChargingAnimationPreferences.recordEvent(context, "Power disconnected ($trigger)")
+                // Debounce brief PD/QC charger renegotiation glitches that emit
+                // disconnect -> connect within a few hundred ms right after plug-in.
+                pendingDisconnect?.let { mainHandler.removeCallbacks(it) }
+                val stopTask = Runnable {
+                    pendingDisconnect = null
+                    if (isCurrentlyPlugged(appContext)) {
+                        ChargingAnimationPreferences.recordEvent(appContext, "Ignored transient disconnect ($trigger)")
+                        return@Runnable
+                    }
+                    appContext.stopService(Intent(appContext, ChargingOverlayService::class.java))
+                    (appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                        .cancel(ChargingAnimationReceiver.NOTIFICATION_ID)
+                    ChargingAnimationPreferences.recordEvent(appContext, "Power disconnected ($trigger)")
+                }
+                pendingDisconnect = stopTask
+                mainHandler.postDelayed(stopTask, DISCONNECT_DEBOUNCE_MS)
             }
             Intent.ACTION_POWER_CONNECTED -> {
+                pendingDisconnect?.let {
+                    mainHandler.removeCallbacks(it)
+                    pendingDisconnect = null
+                }
                 lastPluggedState = true
-                promotePendingPermission(context, prefs)
-                if (!ChargingAnimationPreferences.isEnabled(prefs)) {
-                    ChargingAnimationPreferences.recordEvent(context, "Ignored: charging animation switch is OFF ($trigger)")
-                    return
-                }
-                val nowElapsed = SystemClock.elapsedRealtime()
-                if (!shouldDispatchConnect(nowElapsed, lastConnectElapsedMs)) return
-                lastConnectElapsedMs = nowElapsed
-
-                val overlayAllowed = Settings.canDrawOverlays(context)
-                val overlayPrefEnabled = ChargingAnimationPreferences.isOverlayEnabled(prefs)
-                val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-                val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-                val screenLockedOrOff = keyguard.isKeyguardLocked || !power.isInteractive
-                val stateLabel = when {
-                    !power.isInteractive -> "screen-off"
-                    keyguard.isKeyguardLocked -> "locked"
-                    else -> "unlocked"
-                }
-
-                if (overlayAllowed && overlayPrefEnabled) {
-                    if (screenLockedOrOff) {
-                        // Post a public high-importance notification as a safety net: some Android/OEM
-                        // builds silently block background Activity launches without throwing.
-                        val notified = postFallbackNotification(
-                            context,
-                            "Power connected ($stateLabel • $trigger) — tap if screen did not open"
-                        )
-                        try {
-                            val screen = Intent(context, ChargingAnimationActivity::class.java).addFlags(
-                                Intent.FLAG_ACTIVITY_NEW_TASK or
-                                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                                    Intent.FLAG_ACTIVITY_SINGLE_TOP
-                            )
-                            val options = if (Build.VERSION.SDK_INT >= 34) {
-                                ActivityOptions.makeBasic().toBundle()
-                            } else null
-                            context.startActivity(screen, options)
-                            ChargingAnimationPreferences.recordEvent(
-                                context,
-                                "Launched lock-screen Activity ($stateLabel • $trigger${if (!notified) " • notify denied" else ""})"
-                            )
-                            return
-                        } catch (e: Exception) {
-                            ChargingAnimationPreferences.recordEvent(
-                                context,
-                                "Activity launch failed (${e.javaClass.simpleName}) on $stateLabel — trying overlay"
-                            )
-                        }
-                    }
-                    try {
-                        val service = Intent(context, ChargingOverlayService::class.java)
-                            .setAction(ChargingOverlayService.ACTION_SHOW)
-                        context.startForegroundService(service)
-                        ChargingAnimationPreferences.recordEvent(context, "Started overlay service ($stateLabel • $trigger)")
-                        return
-                    } catch (e: Exception) {
-                        val notified = postFallbackNotification(
-                            context,
-                            "Overlay blocked (${e.javaClass.simpleName}) — tap to open charging animation"
-                        )
-                        ChargingAnimationPreferences.recordEvent(
-                            context,
-                            "Overlay start failed (${e.javaClass.simpleName}) on $stateLabel • fallback notified=$notified"
-                        )
-                        return
-                    }
-                }
-                val reason = if (!overlayAllowed) "overlay permission not granted" else "overlay toggle OFF"
-                val notified = postFallbackNotification(context, "Tap to open your selected charging animation")
-                ChargingAnimationPreferences.recordEvent(
-                    context,
-                    "Notification route ($reason • $stateLabel • $trigger • posted=$notified)"
-                )
+                dispatchConnect(appContext, trigger = trigger, bypassEnabledCheck = false)
             }
         }
     }
 
+    private fun dispatchConnect(context: Context, trigger: String, bypassEnabledCheck: Boolean) {
+        val prefs = context.getSharedPreferences(ChargingAnimationPreferences.PREFS_NAME, Context.MODE_PRIVATE)
+        if (!bypassEnabledCheck) {
+            promotePendingPermission(context, prefs)
+            if (!ChargingAnimationPreferences.isEnabled(prefs)) {
+                ChargingAnimationPreferences.recordEvent(context, "Ignored: charging animation switch is OFF ($trigger)")
+                return
+            }
+            val nowElapsed = SystemClock.elapsedRealtime()
+            if (!shouldDispatchConnect(nowElapsed, lastConnectElapsedMs)) return
+            lastConnectElapsedMs = nowElapsed
+        }
+
+        val overlayAllowed = Settings.canDrawOverlays(context)
+        val overlayPrefEnabled = bypassEnabledCheck || ChargingAnimationPreferences.isOverlayEnabled(prefs)
+        val fsiAllowed = canUseFullScreenIntent(context)
+        val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        val screenLockedOrOff = keyguard.isKeyguardLocked || !power.isInteractive
+        val stateLabel = when {
+            !power.isInteractive -> "screen-off"
+            keyguard.isKeyguardLocked -> "locked"
+            else -> "unlocked"
+        }
+
+        if (screenLockedOrOff) {
+            val woke = wakeScreenBriefly(context)
+            // Use official full-screen intent notification when allowed (Android 10-13 automatic,
+            // Android 14+ requires user grant via Full-screen notifications toggle).
+            val notified = postFallbackNotification(
+                context,
+                "Power connected ($stateLabel • $trigger) — tap if screen did not open",
+                useFullScreenIntent = fsiAllowed
+            )
+            var activityResult = "skipped-no-overlay"
+            if (overlayAllowed && overlayPrefEnabled) {
+                activityResult = try {
+                    val screen = Intent(context, ChargingAnimationActivity::class.java).addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    )
+                    val options = if (Build.VERSION.SDK_INT >= 34) {
+                        ActivityOptions.makeBasic().toBundle()
+                    } else null
+                    context.startActivity(screen, options)
+                    "started"
+                } catch (e: Exception) {
+                    "err:${e.javaClass.simpleName}"
+                }
+            }
+            ChargingAnimationPreferences.recordEvent(
+                context,
+                "Lock-screen route ($stateLabel • $trigger • fsi=$fsiAllowed • notified=$notified • wake=$woke • activity=$activityResult)"
+            )
+            return
+        }
+
+        if (overlayAllowed && overlayPrefEnabled) {
+            try {
+                val service = Intent(context, ChargingOverlayService::class.java)
+                    .setAction(ChargingOverlayService.ACTION_SHOW)
+                context.startForegroundService(service)
+                ChargingAnimationPreferences.recordEvent(context, "Started overlay service ($stateLabel • $trigger)")
+                return
+            } catch (e: Exception) {
+                val notified = postFallbackNotification(
+                    context,
+                    "Overlay blocked (${e.javaClass.simpleName}) — tap to open charging animation",
+                    useFullScreenIntent = false
+                )
+                ChargingAnimationPreferences.recordEvent(
+                    context,
+                    "Overlay start failed (${e.javaClass.simpleName}) on $stateLabel • fallback notified=$notified"
+                )
+                return
+            }
+        }
+        val reason = if (!overlayAllowed) "overlay permission not granted" else "overlay toggle OFF"
+        val notified = postFallbackNotification(
+            context,
+            "Tap to open your selected charging animation",
+            useFullScreenIntent = false
+        )
+        ChargingAnimationPreferences.recordEvent(
+            context,
+            "Notification route ($reason • $stateLabel • $trigger • posted=$notified)"
+        )
+    }
+
     fun postFallbackNotification(
         context: Context,
-        message: String = "Tap to open your selected charging animation"
+        message: String = "Tap to open your selected charging animation",
+        useFullScreenIntent: Boolean = false
     ): Boolean {
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -689,7 +763,7 @@ object ChargingAnimationDispatcher {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             optionsBundle
         )
-        val notification = Notification.Builder(context, ChargingAnimationReceiver.CHANNEL_ID)
+        val builder = Notification.Builder(context, ChargingAnimationReceiver.CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_charging)
             .setContentTitle("VoltPulse charging animation")
             .setContentText(message)
@@ -698,8 +772,11 @@ object ChargingAnimationDispatcher {
             .setCategory(Notification.CATEGORY_STATUS)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
-            .build()
-        manager.notify(ChargingAnimationReceiver.NOTIFICATION_ID, notification)
+
+        if (useFullScreenIntent && canUseFullScreenIntent(context)) {
+            builder.setFullScreenIntent(pending, true)
+        }
+        manager.notify(ChargingAnimationReceiver.NOTIFICATION_ID, builder.build())
         return true
     }
 }
@@ -710,17 +787,18 @@ class ChargingAnimationReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        const val CHANNEL_ID = "volt_pulse_charging_animation_v2"
+        const val CHANNEL_ID = "volt_pulse_charging_animation_v3"
         const val NOTIFICATION_ID = 82
     }
 }
 
 /**
  * User-authorized TYPE_APPLICATION_OVERLAY charging screen.
- * Always calls startForeground() before any early exit to satisfy Android 8.0+
- * foreground-service contracts, updates live battery readings, keeps screen
- * awake briefly, posts a fallback notification if addView fails, and
- * self-closes on power disconnect.
+ * Always calls startForeground() before any early exit, displays immediately
+ * on ACTION_SHOW without failing on stale sticky ACTION_BATTERY_CHANGED reads,
+ * verifies power connection after a short grace window, updates live battery
+ * readings, keeps screen awake briefly, posts a fallback notification if
+ * addView fails, and self-closes on power disconnect.
  */
 class ChargingOverlayService : Service() {
     private val uiHandler = Handler(Looper.getMainLooper())
@@ -730,6 +808,12 @@ class ChargingOverlayService : Service() {
         params.flags = params.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.inv()
         runCatching { windowManager?.updateViewLayout(currentOverlay, params) }
     }
+    private val verifyPowerConnected = Runnable {
+        if (!isPreviewActive && !isPowerConnected()) {
+            ChargingAnimationPreferences.recordEvent(this, "Overlay closed: power not confirmed after grace check")
+            stopOverlayAndSelf()
+        }
+    }
     private var windowManager: WindowManager? = null
     private var overlay: LinearLayout? = null
     private var animation: ChargingAnimationView? = null
@@ -738,12 +822,18 @@ class ChargingOverlayService : Service() {
     private var styleTitle: String = ChargingAnimationStyle.FUTURISTIC_RING.title
     private var wakeLock: PowerManager.WakeLock? = null
     private var receiverRegistered = false
+    private var isPreviewActive = false
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 Intent.ACTION_BATTERY_CHANGED -> updateOverlayBattery(intent)
-                Intent.ACTION_POWER_DISCONNECTED -> stopOverlayAndSelf()
+                Intent.ACTION_POWER_DISCONNECTED -> {
+                    if (!isPreviewActive) {
+                        uiHandler.removeCallbacks(verifyPowerConnected)
+                        uiHandler.postDelayed(verifyPowerConnected, DISCONNECT_GRACE_MS)
+                    }
+                }
             }
         }
     }
@@ -754,8 +844,18 @@ class ChargingOverlayService : Service() {
         // Satisfy startForegroundService() contract unconditionally before any early return.
         startForeground(FOREGROUND_ID, buildForegroundNotification())
 
-        val forcePreview = intent?.action == ACTION_PREVIEW
-        if (intent?.action == ACTION_STOP || (!forcePreview && !isPowerConnected())) {
+        val action = intent?.action
+        if (action == ACTION_STOP) {
+            ChargingAnimationPreferences.recordEvent(this, "Overlay stopped (ACTION_STOP)")
+            stopOverlayAndSelf()
+            return START_NOT_STICKY
+        }
+
+        val forcePreview = action == ACTION_PREVIEW
+        isPreviewActive = forcePreview
+
+        if (!ChargingAnimationDispatcher.shouldStartOverlayImmediately(action) && !isPowerConnected()) {
+            ChargingAnimationPreferences.recordEvent(this, "Overlay skipped: unexpected action=$action while unplugged")
             stopOverlayAndSelf()
             return START_NOT_STICKY
         }
@@ -768,7 +868,7 @@ class ChargingOverlayService : Service() {
             stopOverlayAndSelf()
             return START_NOT_STICKY
         }
-        if (forcePreview && overlay != null) {
+        if (overlay != null) {
             removeOverlayViewOnly()
         }
         showOverlay(isPreview = forcePreview)
@@ -876,10 +976,16 @@ class ChargingOverlayService : Service() {
             overlay = root
             uiHandler.removeCallbacks(clearKeepScreenOn)
             uiHandler.postDelayed(clearKeepScreenOn, KEEP_SCREEN_ON_TIMEOUT_MS)
+            // Delay power check so stale sticky ACTION_BATTERY_CHANGED right at plug-in
+            // never kills a legitimate on-screen overlay.
+            uiHandler.removeCallbacks(verifyPowerConnected)
+            if (!isPreview) {
+                uiHandler.postDelayed(verifyPowerConnected, INITIAL_POWER_GRACE_MS)
+            }
             if (!receiverRegistered) {
                 val filter = IntentFilter().apply {
                     addAction(Intent.ACTION_BATTERY_CHANGED)
-                    if (!isPreview) addAction(Intent.ACTION_POWER_DISCONNECTED)
+                    addAction(Intent.ACTION_POWER_DISCONNECTED)
                 }
                 registerReceiver(batteryReceiver, filter)
                 receiverRegistered = true
@@ -911,11 +1017,12 @@ class ChargingOverlayService : Service() {
         val level = parseBatteryLevel(intent) ?: return
         animation?.level = level
         levelText?.text = "$level%  •  $styleTitle"
-        statusText?.text = parseChargingStatusLabel(intent)
+        statusText?.text = if (isPreviewActive) "Overlay test active" else parseChargingStatusLabel(intent)
     }
 
     private fun removeOverlayViewOnly() {
         uiHandler.removeCallbacks(clearKeepScreenOn)
+        uiHandler.removeCallbacks(verifyPowerConnected)
         runCatching { overlay?.let { windowManager?.removeView(it) } }
         overlay = null
         animation?.stop()
@@ -931,6 +1038,7 @@ class ChargingOverlayService : Service() {
 
     override fun onDestroy() {
         uiHandler.removeCallbacks(clearKeepScreenOn)
+        uiHandler.removeCallbacks(verifyPowerConnected)
         if (receiverRegistered) {
             runCatching { unregisterReceiver(batteryReceiver) }
             receiverRegistered = false
@@ -951,5 +1059,7 @@ class ChargingOverlayService : Service() {
         const val FOREGROUND_ID = 83
         const val FOREGROUND_CHANNEL = "volt_pulse_charging_overlay_service"
         private const val KEEP_SCREEN_ON_TIMEOUT_MS = 30_000L
+        private const val INITIAL_POWER_GRACE_MS = 2_500L
+        private const val DISCONNECT_GRACE_MS = 700L
     }
 }
