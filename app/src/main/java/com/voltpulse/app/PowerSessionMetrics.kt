@@ -33,7 +33,8 @@ object PowerSessionMetrics {
         val change = if (first != null && last != null) last.level - first.level else null
         val enoughWindow = elapsedHours >= 5.0 / 60.0 &&
             valid.zipWithNext().none { (a, b) -> b.time - a.time > 10L * 60_000L }
-        val rate = if (enoughWindow && change != null && abs(change) >= 1) change / elapsedHours else null
+        val expectedChangeDirection = if (session.type == "Charging") change != null && change >= 1 else change != null && change <= -1
+        val rate = if (enoughWindow && expectedChangeDirection && change != null) change / elapsedHours else null
         val counterDelta = if (first?.chargeCounterUah != null && last?.chargeCounterUah != null)
             last.chargeCounterUah.toLong() - first.chargeCounterUah.toLong() else null
         val expectedDirection = if (session.type == "Charging") counterDelta != null && counterDelta > 0 else counterDelta != null && counterDelta < 0
@@ -41,7 +42,7 @@ object PowerSessionMetrics {
             abs(counterDelta) / 1000.0 / elapsedHours else null
         val temperatures = valid.mapNotNull { it.temperatureC }
         return SessionMeasurement(
-            durationMs = (session.end ?: System.currentTimeMillis()) - session.start,
+            durationMs = ((session.end ?: System.currentTimeMillis()) - session.start).coerceAtLeast(0L),
             sampleCount = valid.size,
             levelChangePercent = change,
             ratePercentPerHour = rate,
