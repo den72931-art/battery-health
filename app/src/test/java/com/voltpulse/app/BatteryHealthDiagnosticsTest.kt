@@ -123,4 +123,47 @@ class BatteryHealthDiagnosticsTest {
         assertNull(shortWindow.estimate)
         assertEquals(true, shortWindow.reason?.contains("30 minutes"))
     }
+
+    @Test fun normalizesUnambiguousMahChargeCounterSeries() {
+        val mahSamples = samples().map { it.copy(chargeCounterUah = it.chargeCounterUah!! / 1_000) }
+        val eval = BatteryHealthDiagnostics.evaluateFullChargeCapacity(mahSamples)
+        assertEquals(4_000_000L, eval.estimate?.fullChargeCapacityUah)
+        assertEquals("mAh (normalized)", eval.detectedUnit)
+
+        val (mixed, mixedUnit) = BatteryHealthDiagnostics.normalizeChargeCounterSeriesUah(listOf(3_000, 3_000_000))
+        assertEquals(listOf(3_000L, 3_000_000L), mixed)
+        assertEquals("µAh", mixedUnit)
+    }
+
+    @Test fun tracksDroppedNoCounterAndChargingInterruption() {
+        val interrupted = listOf(
+            CapacitySample(1_000_000L, 80, null, "Discharging", "Battery"),
+            CapacitySample(1_060_000L, 79, 0, "Discharging", "Battery"),
+            CapacitySample(1_120_000L, 81, 3_200_000, "Charging", "AC adapter")
+        )
+        val eval = BatteryHealthDiagnostics.evaluateFullChargeCapacity(interrupted)
+        assertNull(eval.estimate)
+        assertEquals(2, eval.droppedNoCounterCount)
+        assertEquals(true, eval.hasChargingInterruption)
+        assertEquals(true, eval.reason?.contains("Charging"))
+    }
+
+    @Test fun findsNewestValidPassiveDischargeSession() {
+        val shortSession = ChargeSession(10_000_000L, 10_300_000L, 90, 88, "Discharging")
+        val shortPoints = listOf(
+            HistoryPoint(10_000_000L, 90, 30.0, 4100, "Discharging", "Battery", 3_600_000, -300.0, true),
+            HistoryPoint(10_300_000L, 88, 30.0, 4050, "Discharging", "Battery", 3_520_000, -300.0, true)
+        )
+        val goodSession = ChargeSession(1_000_000L, 6_000_000L, 70, 30, "Discharging")
+        val goodPoints = samples().map {
+            HistoryPoint(it.time, it.level, 30.0, 3900, it.status, it.source, it.chargeCounterUah, -400.0, true)
+        }
+        val chargingSession = ChargeSession(20_000_000L, 25_000_000L, 20, 80, "Charging")
+        val best = BatteryHealthDiagnostics.findBestPassiveEstimate(
+            listOf(chargingSession, shortSession, goodSession),
+            listOf(goodPoints, shortPoints, goodPoints)
+        )
+        assertEquals(goodSession, best?.session)
+        assertEquals(4_000_000L, best?.evaluation?.estimate?.fullChargeCapacityUah)
+    }
 }

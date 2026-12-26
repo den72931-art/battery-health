@@ -32,11 +32,15 @@ class HistoryStore(context:Context):SQLiteOpenHelper(context,"voltpulse_history.
  }
  @Synchronized fun syncSession(time:Long,level:Int?,type:String?){
   val db=writableDatabase
-  val active=db.rawQuery("SELECT id,session_type FROM sessions WHERE end_time IS NULL AND end_level IS NULL ORDER BY id DESC LIMIT 1",null).use{cur->
-   if(cur.moveToFirst()) Pair(cur.getLong(0),cur.getString(1)) else null
+  val active=db.rawQuery("SELECT id,session_type,start_time FROM sessions WHERE end_time IS NULL AND end_level IS NULL ORDER BY id DESC LIMIT 1",null).use{cur->
+   if(cur.moveToFirst()) Triple(cur.getLong(0),cur.getString(1),cur.getLong(2)) else null
   }
-  if(active?.second==type && type!=null)return
-  if(active!=null)db.execSQL("UPDATE sessions SET end_time=?,end_level=? WHERE id=?",arrayOf(time,level,active.first))
+  val clockMovedBack=active!=null && time<active.third
+  if(!clockMovedBack && active?.second==type && type!=null)return
+  if(active!=null){
+   val safeEnd=if(clockMovedBack) active.third else time
+   db.execSQL("UPDATE sessions SET end_time=?,end_level=? WHERE id=?",arrayOf(safeEnd,level,active.first))
+  }
   if(type!=null && level!=null)db.execSQL("INSERT INTO sessions(start_time,start_level,session_type) VALUES(?,?,?)",arrayOf(time,level,type))
  }
  fun samplesSince(startTime:Long):List<CapacitySample>{

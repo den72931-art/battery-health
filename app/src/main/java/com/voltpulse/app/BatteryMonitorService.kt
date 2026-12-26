@@ -22,11 +22,27 @@ class BatteryMonitorService : Service() {
     private lateinit var store: HistoryStore
     private lateinit var prefs: SharedPreferences
     private var lastSource = "Battery"
+    private var lastRecordedLevel: Int? = null
+    private var lastRecordedStatus: String? = null
+    private var lastRecordedAtMs = 0L
     private var powerReceiverRegistered = false
 
     private val powerReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            ChargingAnimationDispatcher.handlePowerEvent(context, intent.action)
+            when (intent.action) {
+                Intent.ACTION_POWER_CONNECTED, Intent.ACTION_POWER_DISCONNECTED -> {
+                    ChargingAnimationDispatcher.handlePowerEvent(context, intent.action, trigger = "monitor-service")
+                    if (::workerHandler.isInitialized) {
+                        workerHandler.post { recordSample(force = true) }
+                    }
+                }
+                Intent.ACTION_BATTERY_CHANGED -> {
+                    ChargingAnimationDispatcher.handleBatteryChanged(context, intent, trigger = "monitor-battery-changed")
+                    if (::workerHandler.isInitialized) {
+                        workerHandler.post { recordSample(force = false) }
+                    }
+                }
+            }
         }
     }
 
@@ -37,23 +53,37 @@ class BatteryMonitorService : Service() {
                 stopSelf()
                 return
             }
-            val snapshot = BatterySnapshot.read(this@BatteryMonitorService)
-            val now = System.currentTimeMillis()
-            runCatching {
-                store.addSample(snapshot, now)
-                val mode = when {
-                    snapshot.status == "Charging" && snapshot.source != "Battery" -> "Charging"
-                    snapshot.status == "Discharging" && snapshot.source == "Battery" -> "Discharging"
-                    else -> null
-                }
-                store.syncSession(now, snapshot.level, mode)
-            }
-            lastSource = snapshot.source
-            prefs.edit().putString("last_source", lastSource).apply()
-            if (prefs.getBoolean("alerts_enabled", true)) checkAlerts(snapshot)
-            updateNotification(snapshot)
+            recordSample(force = true)
             workerHandler.postDelayed(this, 30_000L)
         }
+    }
+
+    private fun recordSample(force: Boolean) {
+        if (!prefs.getBoolean("background_monitoring", false)) return
+        val snapshot = BatterySnapshot.read(this@BatteryMonitorService)
+        val now = System.currentTimeMillis()
+        val stateChanged = snapshot.level != lastRecordedLevel ||
+            snapshot.status != lastRecordedStatus ||
+            snapshot.source != lastSource
+        val elapsedOk = now - lastRecordedAtMs >= if (stateChanged) 10_000L else 25_000L
+        if (!force && !elapsedOk) return
+
+        runCatching {
+            store.addSample(snapshot, now)
+            val mode = when {
+                snapshot.status == "Charging" && snapshot.source != "Battery" -> "Charging"
+                snapshot.status == "Discharging" && snapshot.source == "Battery" -> "Discharging"
+                else -> null
+            }
+            store.syncSession(now, snapshot.level, mode)
+        }
+        lastRecordedLevel = snapshot.level
+        lastRecordedStatus = snapshot.status
+        lastRecordedAtMs = now
+        lastSource = snapshot.source
+        prefs.edit().putString("last_source", lastSource).apply()
+        if (prefs.getBoolean("alerts_enabled", true)) checkAlerts(snapshot)
+        updateNotification(snapshot)
     }
 
     override fun onCreate() {
@@ -99,6 +129,7 @@ class BatteryMonitorService : Service() {
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_POWER_CONNECTED)
             addAction(Intent.ACTION_POWER_DISCONNECTED)
+            addAction(Intent.ACTION_BATTERY_CHANGED)
         }
         registerReceiver(powerReceiver, filter)
         powerReceiverRegistered = true

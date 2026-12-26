@@ -42,7 +42,7 @@ object PowerSessionMetrics {
             abs(counterDelta) / 1000.0 / elapsedHours else null
         val temperatures = valid.mapNotNull { it.temperatureC }
         return SessionMeasurement(
-            durationMs = (session.end ?: System.currentTimeMillis()) - session.start,
+            durationMs = ((session.end ?: System.currentTimeMillis()) - session.start).coerceAtLeast(0L),
             sampleCount = valid.size,
             levelChangePercent = change,
             ratePercentPerHour = rate,

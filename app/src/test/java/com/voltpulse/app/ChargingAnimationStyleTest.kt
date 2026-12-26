@@ -25,4 +25,19 @@ class ChargingAnimationStyleTest {
         assertEquals(false, ChargingAnimationDispatcher.shouldDispatchConnect(11_500L, 10_000L))
         assertEquals(true, ChargingAnimationDispatcher.shouldDispatchConnect(12_000L, 10_000L))
     }
+
+    @Test fun detectsOnlyRealPlugTransitions() {
+        assertEquals(null, ChargingAnimationDispatcher.detectPlugTransition(null, true))
+        assertEquals(null, ChargingAnimationDispatcher.detectPlugTransition(null, false))
+        assertEquals(null, ChargingAnimationDispatcher.detectPlugTransition(true, true))
+        assertEquals(null, ChargingAnimationDispatcher.detectPlugTransition(false, false))
+        assertEquals(
+            android.content.Intent.ACTION_POWER_CONNECTED,
+            ChargingAnimationDispatcher.detectPlugTransition(false, true)
+        )
+        assertEquals(
+            android.content.Intent.ACTION_POWER_DISCONNECTED,
+            ChargingAnimationDispatcher.detectPlugTransition(true, false)
+        )
+    }
 }

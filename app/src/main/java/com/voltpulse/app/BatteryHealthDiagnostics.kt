@@ -36,7 +36,17 @@ data class CapacityEvaluation(
     val socSpanPercent: Int,
     val durationMs: Long,
     val rSquared: Double? = null,
-    val relativeRmse: Double? = null
+    val relativeRmse: Double? = null,
+    val totalSamplesInWindow: Int = 0,
+    val droppedNoCounterCount: Int = 0,
+    val droppedNotDischargingCount: Int = 0,
+    val hasChargingInterruption: Boolean = false,
+    val detectedUnit: String = "µAh"
+)
+
+data class PassiveCapacityEstimate(
+    val session: ChargeSession,
+    val evaluation: CapacityEvaluation
 )
 
 object BatteryHealthDiagnostics {
@@ -46,6 +56,22 @@ object BatteryHealthDiagnostics {
         raw in MIN_CAPACITY_UAH.toLong()..MAX_CAPACITY_UAH.toLong() -> raw
         raw in MIN_CAPACITY_MAH..MAX_CAPACITY_MAH -> raw * 1_000L
         else -> null
+    }
+
+    /**
+     * Detects unambiguous mAh-scaled charge-counter series (seen on some Unisoc/MediaTek
+     * kernels where BATTERY_PROPERTY_CHARGE_COUNTER reports mAh instead of µAh).
+     * Never guesses on mixed or implausible values.
+     */
+    fun normalizeChargeCounterSeriesUah(values: List<Int>): Pair<List<Long>, String> {
+        if (values.isEmpty()) return emptyList<Long>() to "µAh"
+        val allInMahRange = values.all { it.toLong() in MIN_CAPACITY_MAH..MAX_CAPACITY_MAH }
+        val maxVal = values.maxOf { it.toLong() }
+        val minVal = values.minOf { it.toLong() }
+        if (allInMahRange && (maxVal - minVal) >= 1L) {
+            return values.map { it.toLong() * 1_000L } to "mAh (normalized)"
+        }
+        return values.map { it.toLong() } to "µAh"
     }
 
     fun readHardwareMetrics(context: Context? = null): HardwareBatteryMetrics {
@@ -119,17 +145,27 @@ object BatteryHealthDiagnostics {
     }
 
     fun evaluateFullChargeCapacity(samples: List<CapacitySample>): CapacityEvaluation {
-        val valid = samples.asSequence()
-            .filter { it.status == "Discharging" && it.source == "Battery" }
-            .filter { it.time > 0L && it.level in 1..100 && (it.chargeCounterUah ?: 0) > 0 }
+        val uniqueByTime = samples.asSequence()
+            .filter { it.time > 0L }
             .distinctBy { it.time }
             .sortedBy { it.time }
             .toList()
 
+        val hasChargingInterruption = uniqueByTime.any {
+            it.status == "Charging" || it.status == "Full" || (it.source != null && it.source != "Battery")
+        }
+        val discharging = uniqueByTime.filter { it.status == "Discharging" && it.source == "Battery" }
+        val droppedNotDischarging = (uniqueByTime.size - discharging.size).coerceAtLeast(0)
+        val valid = discharging.filter { it.level in 1..100 && (it.chargeCounterUah ?: 0) > 0 }
+        val droppedNoCounter = (discharging.size - valid.size).coerceAtLeast(0)
+
+        val (normalizedCounters, detectedUnit) = normalizeChargeCounterSeriesUah(valid.map { it.chargeCounterUah!! })
+        val validNormalized = valid.mapIndexed { idx, sample -> sample to normalizedCounters[idx] }
+
         val durationMs = if (valid.size >= 2) valid.last().time - valid.first().time else 0L
         val span = if (valid.isNotEmpty()) valid.maxOf { it.level } - valid.minOf { it.level } else 0
-        val points = valid.groupBy { it.level }.map { (level, group) ->
-            level to median(group.map { it.chargeCounterUah!!.toDouble() })
+        val points = validNormalized.groupBy { (sample, _) -> sample.level }.map { (level, group) ->
+            level to median(group.map { (_, counterUah) -> counterUah.toDouble() })
         }.sortedBy { it.first }
 
         fun reject(reason: String, rSquared: Double? = null, relativeRmse: Double? = null) =
@@ -141,23 +177,45 @@ object BatteryHealthDiagnostics {
                 socSpanPercent = span,
                 durationMs = durationMs,
                 rSquared = rSquared,
-                relativeRmse = relativeRmse
+                relativeRmse = relativeRmse,
+                totalSamplesInWindow = uniqueByTime.size,
+                droppedNoCounterCount = droppedNoCounter,
+                droppedNotDischargingCount = droppedNotDischarging,
+                hasChargingInterruption = hasChargingInterruption,
+                detectedUnit = detectedUnit
             )
 
         if (valid.isEmpty()) {
-            return reject("No valid discharging samples with positive charge-counter data were recorded. Keep the phone unplugged and verify that this device exposes charge_counter.")
+            val detail = when {
+                hasChargingInterruption ->
+                    "Charging was detected during the measurement window. Unplug and restart a clean discharge test."
+                droppedNoCounter > 0 ->
+                    "$droppedNoCounter discharging samples had no usable positive charge-counter reading (this phone may not expose charge_counter)."
+                else ->
+                    "No valid discharging samples with positive charge-counter data were recorded yet. Keep the phone unplugged with Background monitoring ON."
+            }
+            return reject(detail)
         }
         if (valid.size < MIN_SAMPLE_COUNT) {
-            return reject("Need at least $MIN_SAMPLE_COUNT valid discharging samples (have ${valid.size}).")
+            val extra = buildString {
+                if (droppedNoCounter > 0) append(" ($droppedNoCounter skipped: charge_counter missing/0)")
+                if (hasChargingInterruption) append(" (charging interruption detected)")
+            }
+            return reject("Need at least $MIN_SAMPLE_COUNT valid discharging samples (have ${valid.size})$extra.")
         }
         if (durationMs < MIN_TEST_DURATION_MS) {
             val mins = durationMs / 60_000L
-            return reject("Need at least ${MIN_TEST_DURATION_MS / 60_000L} minutes of discharging samples (have ${mins} min).")
+            return reject("Need at least ${MIN_TEST_DURATION_MS / 60_000L} minutes of discharging samples (have $mins min).")
         }
         // During a discharge test, SOC must not materially rise. A one-point
         // gauge fluctuation is tolerated; larger reversals invalidate the run.
         if (valid.zipWithNext().any { (a, b) -> b.level > a.level + 1 }) {
-            return reject("Battery percentage rose during the discharge test. Avoid charging or fuel-gauge jumps during measurement.")
+            val msg = if (hasChargingInterruption) {
+                "Battery percentage rose because charging occurred during the test. Restart an unplugged run."
+            } else {
+                "Battery percentage rose during the discharge test. Avoid charging or fuel-gauge jumps during measurement."
+            }
+            return reject(msg)
         }
         if (span < MIN_SOC_SPAN_PERCENT) {
             return reject("Need at least a $MIN_SOC_SPAN_PERCENT% discharge span (have $span%).")
@@ -215,8 +273,38 @@ object BatteryHealthDiagnostics {
             socSpanPercent = span,
             durationMs = durationMs,
             rSquared = rSquared,
-            relativeRmse = relativeRmse
+            relativeRmse = relativeRmse,
+            totalSamplesInWindow = uniqueByTime.size,
+            droppedNoCounterCount = droppedNoCounter,
+            droppedNotDischargingCount = droppedNotDischarging,
+            hasChargingInterruption = hasChargingInterruption,
+            detectedUnit = detectedUnit
         )
+    }
+
+    /**
+     * Searches recent discharging sessions using the exact same strict
+     * [evaluateFullChargeCapacity] acceptance criteria so users who keep
+     * Background monitoring enabled automatically get a valid estimate when
+     * a clean discharge window occurs naturally.
+     */
+    fun findBestPassiveEstimate(
+        sessions: List<ChargeSession>,
+        samplesBySession: List<List<HistoryPoint>>
+    ): PassiveCapacityEstimate? {
+        val candidates = sessions.zip(samplesBySession)
+            .filter { (session, _) -> session.type == "Discharging" }
+            .sortedByDescending { (session, _) -> session.start }
+        for ((session, pts) in candidates) {
+            val capacitySamples = pts.map {
+                CapacitySample(it.time, it.level, it.chargeCounterUah, it.status, it.source)
+            }
+            val evaluation = evaluateFullChargeCapacity(capacitySamples)
+            if (evaluation.estimate != null) {
+                return PassiveCapacityEstimate(session, evaluation)
+            }
+        }
+        return null
     }
 
     fun rawHealthRatioPercent(designCapacityUah: Long?, fullChargeCapacityUah: Long?): Int? {

@@ -6,7 +6,10 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Canvas
@@ -63,12 +66,14 @@ class MainActivity : ComponentActivity() {
     private var lastUseFahrenheit = false
     private var lastSource = "Battery"
     private var lastSampleAt = 0L
+    private var powerReceiverRegistered = false
 
     // Live view updaters prevent calling removeAllViews() every 5 seconds.
     private var dashboardUpdater: ((BatterySnapshot, Boolean) -> Unit)? = null
     private var healthLiveUpdater: ((BatterySnapshot) -> Unit)? = null
     private var testsLiveUpdater: ((BatterySnapshot) -> Unit)? = null
     private var activeTabJobId = 0
+    private var dashboardTrendSeq = 0
 
     // Observation test state persisted in SharedPreferences so rotation/recreation keeps it.
     private var testMinutes = 5
@@ -77,9 +82,23 @@ class MainActivity : ComponentActivity() {
     private var testStartLevel: Int? = null
     private var testing = false
 
+    private val powerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_POWER_CONNECTED, Intent.ACTION_POWER_DISCONNECTED -> {
+                    ChargingAnimationDispatcher.handlePowerEvent(context, intent.action, trigger = "app-foreground")
+                    viewModel.updateSnapshot(BatterySnapshot.read(this@MainActivity))
+                }
+                Intent.ACTION_BATTERY_CHANGED -> {
+                    ChargingAnimationDispatcher.handleBatteryChanged(context, intent, trigger = "app-battery-changed")
+                }
+            }
+        }
+    }
+
     private val ticker = object : Runnable {
         override fun run() {
-            if (isFinishing) return
+            if (isFinishing || isDestroyed) return
             val snapshot = BatterySnapshot.read(this@MainActivity)
             val now = System.currentTimeMillis()
             if (!prefs.getBoolean("background_monitoring", false)) {
@@ -88,6 +107,7 @@ class MainActivity : ComponentActivity() {
                 lastSource = snapshot.source
                 prefs.edit().putString("last_source", lastSource).apply()
                 lifecycleScope.launch(Dispatchers.IO) {
+                    if (isDestroyed) return@launch
                     runCatching {
                         if (shouldWriteSample) store.addSample(snapshot, now)
                         val mode = when {
@@ -101,7 +121,7 @@ class MainActivity : ComponentActivity() {
                 if (prefs.getBoolean("alerts_enabled", true)) checkAlerts(snapshot)
             }
             if (testing && now >= testEnd) {
-                stopTest()
+                stopTest(endTimeMs = testEnd)
                 if (uiState.selectedTab == "Tests") renderTab(uiState.selectedTab, snapshot, forceRebuild = true)
             }
             viewModel.updateSnapshot(snapshot)
@@ -137,6 +157,27 @@ class MainActivity : ComponentActivity() {
         viewModel.updateSnapshot(BatterySnapshot.read(this))
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (!powerReceiverRegistered) {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_POWER_CONNECTED)
+                addAction(Intent.ACTION_POWER_DISCONNECTED)
+                addAction(Intent.ACTION_BATTERY_CHANGED)
+            }
+            registerReceiver(powerReceiver, filter)
+            powerReceiverRegistered = true
+        }
+    }
+
+    override fun onStop() {
+        if (powerReceiverRegistered) {
+            runCatching { unregisterReceiver(powerReceiver) }
+            powerReceiverRegistered = false
+        }
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         if (::prefs.isInitialized) {
@@ -166,6 +207,10 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         handler.removeCallbacks(ticker)
         clearLiveUpdaters()
+        if (powerReceiverRegistered) {
+            runCatching { unregisterReceiver(powerReceiver) }
+            powerReceiverRegistered = false
+        }
         if (::store.isInitialized) store.close()
         super.onDestroy()
     }
@@ -178,7 +223,7 @@ class MainActivity : ComponentActivity() {
         testStartLevel = savedLevel.takeIf { it in 0..100 }
         testing = prefs.getBoolean("obs_test_active", false) && testEnd > testStart
         if (testing && System.currentTimeMillis() >= testEnd) {
-            stopTest()
+            stopTest(endTimeMs = testEnd)
         }
     }
 
@@ -407,10 +452,11 @@ class MainActivity : ComponentActivity() {
             counterCard.valueView.text = snap.chargeCounterUah?.let { "%.0f mAh".format(it / 1000.0) } ?: "Unavailable"
 
             val trendHolderId = activeTabJobId
+            val trendSeq = ++dashboardTrendSeq
             lifecycleScope.launch(Dispatchers.IO) {
                 val trend = runCatching { recentRate(snap) }.getOrNull()
                 withContext(Dispatchers.Main) {
-                    if (activeTabJobId != trendHolderId || renderedTab != "Dashboard") return@withContext
+                    if (isDestroyed || activeTabJobId != trendHolderId || trendSeq != dashboardTrendSeq || renderedTab != "Dashboard") return@withContext
                     when (snap.status) {
                         "Charging" -> {
                             val target = prefs.getInt("charge_target", 80)
@@ -462,8 +508,9 @@ class MainActivity : ComponentActivity() {
         if (points.size < 2) return null
         val newest = points.last()
         val cutoff = newest.time - 45L * 60_000L
-        val recent = points.filter { it.time >= cutoff }
+        val recent = points.filter { it.time >= cutoff }.sortedBy { it.time }
         if (recent.size < 2) return null
+        if (recent.zipWithNext().any { (a, b) -> b.time - a.time > 10L * 60_000L }) return null
         val first = recent.first()
         val hours = (newest.time - first.time) / 3_600_000.0
         if (hours < 5.0 / 60.0) return null
@@ -535,25 +582,35 @@ class MainActivity : ComponentActivity() {
 
         fun refreshHealthData(currentSnapshot: BatterySnapshot) {
             lifecycleScope.launch(Dispatchers.IO) {
+                if (isDestroyed) return@launch
                 val diagnostics = diagnosticsRepository.read()
                 val testStart = prefs.getLong("capacity_test_start", 0L)
                 val testEnd = prefs.getLong("capacity_test_end", 0L)
                 val active = prefs.getBoolean("capacity_test_active", false)
-                val samples = when {
-                    active && testStart > 0L -> store.samplesSince(testStart)
-                    testStart > 0L && testEnd > testStart -> store.capacitySamplesBetween(testStart, testEnd)
-                    else -> emptyList()
-                }
+                val samples = runCatching {
+                    when {
+                        active && testStart > 0L -> store.samplesSince(testStart)
+                        testStart > 0L && testEnd > testStart -> store.capacitySamplesBetween(testStart, testEnd)
+                        else -> emptyList()
+                    }
+                }.getOrDefault(emptyList())
                 val evaluation = when {
                     active && testStart > 0L -> BatteryHealthDiagnostics.evaluateFullChargeCapacity(samples)
                     testStart > 0L && testEnd > testStart -> BatteryHealthDiagnostics.evaluateFullChargeCapacity(samples, testStart, testEnd)
                     else -> null
                 }
+                val passive = if (diagnostics.fullChargeCapacityUah.value == null && evaluation?.estimate == null) {
+                    runCatching {
+                        val dischargingSessions = store.sessions().filter { it.type == "Discharging" }.take(20)
+                        val sessionSamples = store.samplesForSessions(dischargingSessions)
+                        BatteryHealthDiagnostics.findBestPassiveEstimate(dischargingSessions, sessionSamples)
+                    }.getOrNull()
+                } else null
 
                 withContext(Dispatchers.Main) {
-                    if (activeTabJobId != jobId || renderedTab != "Health") return@withContext
+                    if (isDestroyed || activeTabJobId != jobId || renderedTab != "Health") return@withContext
                     updateHealthUi(
-                        diagnostics, currentSnapshot, evaluation, active, testStart, testEnd,
+                        diagnostics, currentSnapshot, evaluation, passive, active, testStart, testEnd,
                         healthValueView, healthSubView, healthBasisView, healthGauge,
                         ratedCard, fullCard, cycleCard, flagCard,
                         sourcesText, sensorsText, liveMeasurementCard
@@ -570,6 +627,7 @@ class MainActivity : ComponentActivity() {
         diagnostics: BatteryDiagnosticsSnapshot,
         s: BatterySnapshot,
         evaluation: CapacityEvaluation?,
+        passive: PassiveCapacityEstimate?,
         active: Boolean,
         testStart: Long,
         testEnd: Long,
@@ -587,9 +645,12 @@ class MainActivity : ComponentActivity() {
     ) {
         val bmsDesignCapacity = diagnostics.designCapacityUah.value
         val bmsFullChargeCapacity = diagnostics.fullChargeCapacityUah.value
-        val hardwareCycleCount = diagnostics.cycleCount.value
-        val estimate = if (!active) evaluation?.estimate else null
+        val manualEstimate = if (!active) evaluation?.estimate else null
+        val passiveEstimate = passive?.evaluation?.estimate
+        val estimate = manualEstimate ?: passiveEstimate
+        val isPassiveEstimate = manualEstimate == null && passiveEstimate != null && bmsFullChargeCapacity == null
         val fullCapacity = bmsFullChargeCapacity ?: estimate?.fullChargeCapacityUah
+        val hardwareCycleCount = diagnostics.cycleCount.value
         val manualDesignCapacity = prefs.getLong("manual_design_capacity_mah", 0L)
             .takeIf { it in 100L..30000L }?.times(1000L)
         val designCapacity = bmsDesignCapacity ?: manualDesignCapacity
@@ -600,17 +661,21 @@ class MainActivity : ComponentActivity() {
         healthValueView.text = when {
             healthPercent != null -> "$healthPercent%"
             rawRatio != null && rawRatio > 100 -> ">100%"
+            fullCapacity != null && designCapacity == null -> "%.0f mAh".format(fullCapacity / 1000.0)
             else -> "Not measured"
         }
         healthSubView.text = when {
             healthPercent != null -> "Capacity ratio"
             rawRatio != null && rawRatio > 100 -> "Above rated capacity ($rawRatio% of design)"
+            fullCapacity != null && designCapacity == null -> "Full-charge capacity measured"
             else -> "Waiting for reliable capacity data"
         }
         healthBasisView.text = when {
             rawRatio != null && rawRatio > 100 -> "Check your entered rated capacity or complete another discharge run"
+            fullCapacity != null && designCapacity == null -> "Enter rated capacity below to calculate Health %"
             bmsFullChargeCapacity != null -> "Based on direct device capacity readings"
-            estimate != null -> "Based on a discharge-test estimate"
+            isPassiveEstimate -> "From recent discharge session (${DateFormat.getDateInstance().format(Date(passive!!.session.start))})"
+            manualEstimate != null -> "Based on your completed discharge-test estimate"
             else -> "A reliable capacity reading is not available yet"
         }
 
@@ -622,7 +687,8 @@ class MainActivity : ComponentActivity() {
         val fullSource = when {
             bmsFullChargeCapacity != null -> "Direct device reading • ${diagnostics.fullChargeCapacityUah.source}"
             diagnostics.fullChargeCapacityUah.status.name == "PERMISSION_REQUIRED" -> "OEM diagnostic permission required"
-            estimate != null -> "VoltPulse estimate • ${estimate.socSpanPercent}% SOC span, ${estimate.sampleCount} levels"
+            isPassiveEstimate -> "Recent discharge session • ${passiveEstimate!!.socSpanPercent}% SOC span, ${passiveEstimate.sampleCount} levels"
+            manualEstimate != null -> "Manual discharge estimate • ${manualEstimate.socSpanPercent}% SOC span, ${manualEstimate.sampleCount} levels"
             else -> "Not available • complete a supported measurement"
         }
 
@@ -639,7 +705,11 @@ class MainActivity : ComponentActivity() {
             "Full-charge capacity: ${diagnostics.fullChargeCapacityUah.status.name.replace('_', ' ')} • " +
             "Cycle count: ${diagnostics.cycleCount.status.name.replace('_', ' ')}"
 
-        val chargeCounterStatus = s.chargeCounterUah?.takeIf { it > 0 }?.let { "OK (${it / 1000} mAh)" } ?: "Not exposed"
+        val chargeCounterStatus = when {
+            s.chargeCounterUah == null || s.chargeCounterUah <= 0 -> "Not exposed"
+            s.chargeCounterUah in 100..30_000 -> "OK (${s.chargeCounterUah} mAh raw)"
+            else -> "OK (${s.chargeCounterUah / 1000} mAh)"
+        }
         val currentStatus = s.currentMa?.let { "OK (%.0f mA)".format(it) } ?: "Not exposed"
         val voltageStatus = s.voltageMv?.let { "OK ($it mV)" } ?: "Not exposed"
         val tempStatus = s.temperatureC?.let { "OK (%.1f °C)".format(it) } ?: "Not exposed"
@@ -650,10 +720,17 @@ class MainActivity : ComponentActivity() {
         if (active && testStart > 0L) {
             val elapsedMin = ((System.currentTimeMillis() - testStart) / 60_000L).coerceAtLeast(0L)
             val progress = evaluation?.let {
-                "Samples: ${it.validSampleCount}/${BatteryHealthDiagnostics.MIN_SAMPLE_COUNT} • " +
-                    "Levels: ${it.distinctSocCount}/${BatteryHealthDiagnostics.MIN_SAMPLE_COUNT} • " +
-                    "Span: ${it.socSpanPercent}%/${BatteryHealthDiagnostics.MIN_SOC_SPAN_PERCENT}% • " +
-                    "Elapsed: ${elapsedMin}m/${BatteryHealthDiagnostics.MIN_TEST_DURATION_MS / 60_000L}m"
+                buildString {
+                    append("Samples: ${it.validSampleCount}/${BatteryHealthDiagnostics.MIN_SAMPLE_COUNT} • ")
+                    append("Levels: ${it.distinctSocCount}/${BatteryHealthDiagnostics.MIN_SAMPLE_COUNT} • ")
+                    append("Span: ${it.socSpanPercent}%/${BatteryHealthDiagnostics.MIN_SOC_SPAN_PERCENT}% • ")
+                    append("Elapsed: ${elapsedMin}m/${BatteryHealthDiagnostics.MIN_TEST_DURATION_MS / 60_000L}m")
+                    if (it.droppedNoCounterCount > 0 || it.hasChargingInterruption) {
+                        append("\nUnit: ${it.detectedUnit}")
+                        if (it.droppedNoCounterCount > 0) append(" • Skipped (no counter): ${it.droppedNoCounterCount}")
+                        if (it.hasChargingInterruption) append(" • Charging detected during run!")
+                    }
+                }
             } ?: "Elapsed: ${elapsedMin}m"
             val hint = evaluation?.reason?.let { "$progress\nNext: $it" }
                 ?: "$progress\nCriteria met — you can tap Finish & calculate!"
@@ -664,15 +741,27 @@ class MainActivity : ComponentActivity() {
                 liveMeasurementCard.set(
                     "Last manual measurement",
                     "Completed • %.0f mAh".format(est.fullChargeCapacityUah / 1000.0),
-                    "Calculated from ${est.sampleCount} distinct battery % levels across a ${est.socSpanPercent}% span."
+                    "Calculated from ${est.sampleCount} distinct battery % levels across a ${est.socSpanPercent}% span (${evaluation.detectedUnit})."
                 )
             } else {
+                val droppedNote = evaluation?.let {
+                    buildString {
+                        if (it.droppedNoCounterCount > 0) append(" • ${it.droppedNoCounterCount} skipped (no counter)")
+                        if (it.hasChargingInterruption) append(" • charging interrupted run")
+                    }
+                }.orEmpty()
                 liveMeasurementCard.set(
                     "Last manual measurement",
                     "Insufficient data",
-                    evaluation?.reason ?: "Needs 8+ distinct battery % levels, 30%+ discharge, and 30+ minutes."
+                    (evaluation?.reason ?: "Needs 8+ distinct battery % levels, 30%+ discharge, and 30+ minutes.") + droppedNote
                 )
             }
+        } else if (passiveEstimate != null) {
+            liveMeasurementCard.set(
+                "Automatic discharge estimate",
+                "Found • %.0f mAh".format(passiveEstimate.fullChargeCapacityUah / 1000.0),
+                "Detected from a clean past discharge session (${DateFormat.getDateInstance().format(Date(passive!!.session.start))}). You can also run a manual test."
+            )
         } else {
             val deviceNote = if (s.chargeCounterUah == null || s.chargeCounterUah <= 0) {
                 "Warning: this phone is not currently exposing a positive charge-counter reading."
@@ -680,6 +769,19 @@ class MainActivity : ComponentActivity() {
                 "Requires unplugged discharging and readable charge-counter data."
             }
             liveMeasurementCard.set("Last manual measurement", "Not started", deviceNote)
+        }
+    }
+
+    private fun enableBackgroundMonitoringQuick(targetTab: String) {
+        prefs.edit().putBoolean("background_monitoring", true).apply()
+        val service = Intent(this, BatteryMonitorService::class.java)
+        try {
+            startForegroundService(service)
+            Toast.makeText(this, "Background monitoring enabled", Toast.LENGTH_SHORT).show()
+            renderTab(targetTab, BatterySnapshot.read(this), forceRebuild = true)
+        } catch (e: Exception) {
+            prefs.edit().putBoolean("background_monitoring", false).apply()
+            Toast.makeText(this, "Could not start monitoring: ${e.message ?: "service error"}", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -712,24 +814,34 @@ class MainActivity : ComponentActivity() {
             }
         }, margin())
 
-        content.addView(txt("Step 2: Start the discharge measurement while unplugged. Keep Background monitoring ON if the screen will be locked so samples keep recording.", 11f, 0xFF94A3B8.toInt()))
+        content.addView(txt("Step 2: Start the discharge measurement while unplugged. Keep Background monitoring ON so samples are captured on every 1% drop even when locked.", 11f, 0xFF94A3B8.toInt()))
         val liveMeasurementCard = metricRef("Last manual measurement", "Loading…", "")
         content.addView(liveMeasurementCard.box, margin())
+
+        if (!prefs.getBoolean("background_monitoring", false)) {
+            content.addView(txt("Background monitoring is OFF — samples stop recording when you lock or leave VoltPulse.", 10f, 0xFFF59E0B.toInt()))
+            content.addView(action("Enable background monitoring") {
+                enableBackgroundMonitoringQuick("Health")
+            }, margin())
+        }
 
         val active = prefs.getBoolean("capacity_test_active", false)
         val start = prefs.getLong("capacity_test_start", 0L)
         if (active) {
-            if (!prefs.getBoolean("background_monitoring", false)) {
-                content.addView(txt("Tip: Background monitoring is OFF. Samples stop recording when you lock or leave VoltPulse.", 10f, 0xFFF59E0B.toInt()))
-            }
             content.addView(action("Finish & calculate battery health") {
                 val snapshot = BatterySnapshot.read(this)
                 val now = System.currentTimeMillis()
                 lifecycleScope.launch(Dispatchers.IO) {
-                    store.addSample(snapshot, now)
+                    if (isDestroyed) return@launch
+                    runCatching { store.addSample(snapshot, now) }
                     prefs.edit().putBoolean("capacity_test_active", false).putLong("capacity_test_end", now).apply()
-                    val eval = BatteryHealthDiagnostics.evaluateFullChargeCapacity(store.capacitySamplesBetween(start, now), start, now)
+                    val eval = BatteryHealthDiagnostics.evaluateFullChargeCapacity(
+                        runCatching { store.capacitySamplesBetween(start, now) }.getOrDefault(emptyList()),
+                        start,
+                        now
+                    )
                     withContext(Dispatchers.Main) {
+                        if (isDestroyed) return@withContext
                         val msg = if (eval.estimate != null) {
                             "Estimated full-charge capacity: %.0f mAh (%d levels).".format(eval.estimate.fullChargeCapacityUah / 1000.0, eval.estimate.sampleCount)
                         } else {
@@ -755,13 +867,15 @@ class MainActivity : ComponentActivity() {
                     else -> {
                         val time = System.currentTimeMillis()
                         lifecycleScope.launch(Dispatchers.IO) {
-                            store.addSample(now, time)
+                            if (isDestroyed) return@launch
+                            runCatching { store.addSample(now, time) }
                             prefs.edit()
                                 .putLong("capacity_test_start", time)
                                 .putLong("capacity_test_end", 0L)
                                 .putBoolean("capacity_test_active", true)
                                 .apply()
                             withContext(Dispatchers.Main) {
+                                if (isDestroyed) return@withContext
                                 val bgWarn = if (!prefs.getBoolean("background_monitoring", false)) " Enable Background monitoring to sample while locked." else ""
                                 Toast.makeText(this@MainActivity, "Measurement started. Collect 8+ distinct battery % levels over 30%+ discharge and 30+ minutes.$bgWarn", Toast.LENGTH_LONG).show()
                                 renderTab("Health", now, forceRebuild = true)
@@ -844,9 +958,11 @@ class MainActivity : ComponentActivity() {
                     if (temperatures.isEmpty()) "Unavailable" else "${"%.1f".format(temperatures.minOrNull())}–${"%.1f".format(temperatures.maxOrNull())} °C",
                     "Recorded battery sensor readings"
                 ), margin())
+                val minV = voltages.minOrNull()
+                val maxV = voltages.maxOrNull()
                 content.addView(metric(
                     "Voltage range",
-                    if (voltages.isEmpty()) "Unavailable" else "${"%.3f".format(voltages.minOrNull()!! / 1000.0)}–${"%.3f".format(voltages.maxOrNull()!! / 1000.0)} V",
+                    if (minV == null || maxV == null) "Unavailable" else "${"%.3f".format(minV / 1000.0)}–${"%.3f".format(maxV / 1000.0)} V",
                     "Recorded battery voltage"
                 ), margin())
 
@@ -953,15 +1069,28 @@ class MainActivity : ComponentActivity() {
         val capacityCard = metricRef("Capacity test", "Loading…", "")
         content.addView(capacityCard.box, margin())
 
+        if (!prefs.getBoolean("background_monitoring", false)) {
+            content.addView(txt("Background monitoring is OFF — samples stop recording when you lock or leave VoltPulse.", 10f, 0xFFF59E0B.toInt()))
+            content.addView(action("Enable background monitoring") {
+                enableBackgroundMonitoringQuick("Tests")
+            }, margin())
+        }
+
         if (capacityActive) {
             content.addView(action("Finish & evaluate capacity test") {
                 val endSnapshot = BatterySnapshot.read(this)
                 val endTime = System.currentTimeMillis()
                 lifecycleScope.launch(Dispatchers.IO) {
-                    store.addSample(endSnapshot, endTime)
+                    if (isDestroyed) return@launch
+                    runCatching { store.addSample(endSnapshot, endTime) }
                     prefs.edit().putBoolean("capacity_test_active", false).putLong("capacity_test_end", endTime).apply()
-                    val eval = BatteryHealthDiagnostics.evaluateFullChargeCapacity(store.capacitySamplesBetween(capacityStart, endTime), capacityStart, endTime)
+                    val eval = BatteryHealthDiagnostics.evaluateFullChargeCapacity(
+                        runCatching { store.capacitySamplesBetween(capacityStart, endTime) }.getOrDefault(emptyList()),
+                        capacityStart,
+                        endTime
+                    )
                     withContext(Dispatchers.Main) {
+                        if (isDestroyed) return@withContext
                         val msg = if (eval.estimate != null) {
                             "Capacity estimate ready: %.0f mAh".format(eval.estimate.fullChargeCapacityUah / 1000.0)
                         } else {
@@ -971,6 +1100,10 @@ class MainActivity : ComponentActivity() {
                         renderTab("Tests", endSnapshot, forceRebuild = true)
                     }
                 }
+            }, margin())
+            content.addView(action("Cancel measurement") {
+                prefs.edit().putBoolean("capacity_test_active", false).putLong("capacity_test_start", 0L).putLong("capacity_test_end", 0L).apply()
+                renderTab("Tests", BatterySnapshot.read(this), forceRebuild = true)
             }, margin())
         } else {
             content.addView(action("Start / restart capacity measurement") {
@@ -983,13 +1116,15 @@ class MainActivity : ComponentActivity() {
                     else -> {
                         val startTime = System.currentTimeMillis()
                         lifecycleScope.launch(Dispatchers.IO) {
-                            store.addSample(startSnapshot, startTime)
+                            if (isDestroyed) return@launch
+                            runCatching { store.addSample(startSnapshot, startTime) }
                             prefs.edit()
                                 .putLong("capacity_test_start", startTime)
                                 .putLong("capacity_test_end", 0L)
                                 .putBoolean("capacity_test_active", true)
                                 .apply()
                             withContext(Dispatchers.Main) {
+                                if (isDestroyed) return@withContext
                                 Toast.makeText(this@MainActivity, "Capacity test started. Keep unplugged and collect 8+ distinct % levels over 30%+ discharge and 30+ minutes.", Toast.LENGTH_LONG).show()
                                 renderTab("Tests", startSnapshot, forceRebuild = true)
                             }
@@ -1010,17 +1145,20 @@ class MainActivity : ComponentActivity() {
                 obsTimerCard.valueView.text = "${sec / 60}m ${sec % 60}s remaining"
             }
             lifecycleScope.launch(Dispatchers.IO) {
+                if (isDestroyed) return@launch
                 val diagnostics = diagnosticsRepository.read()
                 val savedStart = prefs.getLong("capacity_test_start", 0L)
                 val savedEnd = prefs.getLong("capacity_test_end", 0L)
                 val isActive = prefs.getBoolean("capacity_test_active", false)
-                val eval = when {
-                    isActive && savedStart > 0L -> BatteryHealthDiagnostics.evaluateFullChargeCapacity(store.samplesSince(savedStart))
-                    savedStart > 0L && savedEnd > savedStart -> BatteryHealthDiagnostics.evaluateFullChargeCapacity(store.capacitySamplesBetween(savedStart, savedEnd), savedStart, savedEnd)
-                    else -> null
-                }
+                val eval = runCatching {
+                    when {
+                        isActive && savedStart > 0L -> BatteryHealthDiagnostics.evaluateFullChargeCapacity(store.samplesSince(savedStart))
+                        savedStart > 0L && savedEnd > savedStart -> BatteryHealthDiagnostics.evaluateFullChargeCapacity(store.capacitySamplesBetween(savedStart, savedEnd), savedStart, savedEnd)
+                        else -> null
+                    }
+                }.getOrNull()
                 withContext(Dispatchers.Main) {
-                    if (activeTabJobId != jobId || renderedTab != "Tests") return@withContext
+                    if (isDestroyed || activeTabJobId != jobId || renderedTab != "Tests") return@withContext
                     bmsCard.set(
                         "Device BMS full-charge capacity",
                         diagnostics.fullChargeCapacityUah.value?.let { "%.0f mAh".format(it / 1000.0) } ?: "Unavailable",
@@ -1029,18 +1167,25 @@ class MainActivity : ComponentActivity() {
                     when {
                         isActive && savedStart > 0L -> {
                             val elapsed = ((System.currentTimeMillis() - savedStart) / 60_000L).coerceAtLeast(0L)
-                            capacityCard.set(
-                                "Capacity test",
-                                "Running • $elapsed min",
-                                eval?.reason ?: "All criteria met — ready to finish & evaluate."
-                            )
+                            val detail = buildString {
+                                if (eval != null) {
+                                    append("Samples: ${eval.validSampleCount}/${BatteryHealthDiagnostics.MIN_SAMPLE_COUNT} • ")
+                                    append("Levels: ${eval.distinctSocCount}/${BatteryHealthDiagnostics.MIN_SAMPLE_COUNT} • ")
+                                    append("Span: ${eval.socSpanPercent}%/${BatteryHealthDiagnostics.MIN_SOC_SPAN_PERCENT}%")
+                                    if (eval.droppedNoCounterCount > 0) append(" • Skipped (no counter): ${eval.droppedNoCounterCount}")
+                                    if (eval.hasChargingInterruption) append(" • Charging detected!")
+                                    append("\n")
+                                }
+                                append(eval?.reason ?: "All criteria met — ready to finish & evaluate.")
+                            }
+                            capacityCard.set("Capacity test", "Running • $elapsed min", detail)
                         }
                         savedStart > 0L && savedEnd > savedStart -> {
                             val est = eval?.estimate
                             capacityCard.set(
                                 "Estimated full-charge capacity",
                                 est?.let { "%.0f mAh".format(it.fullChargeCapacityUah / 1000.0) } ?: "Insufficient reliable data",
-                                if (est != null) "Estimate from ${est.sampleCount} distinct levels across ${est.socSpanPercent}% range"
+                                if (est != null) "Estimate from ${est.sampleCount} distinct levels across ${est.socSpanPercent}% range (${eval.detectedUnit})"
                                 else eval?.reason ?: "Needs 8+ distinct battery % levels, 30%+ discharge, and 30+ minutes."
                             )
                         }
@@ -1058,13 +1203,13 @@ class MainActivity : ComponentActivity() {
         updateTests(s)
     }
 
-    private fun stopTest() {
+    private fun stopTest(endTimeMs: Long = System.currentTimeMillis()) {
         testing = false
         saveObservationTestState()
         prefs.edit()
             .putLong("last_test_start", testStart)
             .putInt("last_test_start_level", testStartLevel ?: -1)
-            .putLong("last_test_end", System.currentTimeMillis())
+            .putLong("last_test_end", endTimeMs)
             .apply()
     }
 
@@ -1132,14 +1277,42 @@ class MainActivity : ComponentActivity() {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         val powerManager = getSystemService(POWER_SERVICE) as PowerManager
         val ignoringBatteryOpt = runCatching { powerManager.isIgnoringBatteryOptimizations(packageName) }.getOrDefault(false)
+        val (lastEventTime, lastEventSummary) = ChargingAnimationPreferences.lastEventSummary(prefs)
+        val lastEventLine = if (lastEventTime > 0L && !lastEventSummary.isNullOrBlank()) {
+            "${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(lastEventTime))} — $lastEventSummary"
+        } else {
+            "No charging event recorded yet"
+        }
+
         val statusCard = card()
         statusCard.addView(txt("OVERLAY & RELIABILITY CHECK", 10f, 0xFF94A3B8.toInt(), true))
         statusCard.addView(txt(
             "Display over other apps: ${if (overlayGranted) "Granted" else "Not granted"}\n" +
                 "Notifications: ${if (notificationsGranted) "Granted" else "Not granted"}\n" +
-                "Battery optimization: ${if (ignoringBatteryOpt) "Unrestricted" else "Optimized (OEM may delay charging overlay)"}",
+                "Battery optimization: ${if (ignoringBatteryOpt) "Unrestricted" else "Optimized (OEM may delay charging overlay)"}\n" +
+                "Last charging event: $lastEventLine",
             11f, 0xFFE2E8F0.toInt()
         ))
+        statusCard.addView(txt(
+            "On Itel/Transsion/Xiaomi/Oppo/Vivo phones, also enable Autostart & Background pop-up windows in Phone Master / App Info, otherwise the OS may block lock-screen launch silently.",
+            10f, 0xFF94A3B8.toInt()
+        ))
+        if (!notificationsGranted && Build.VERSION.SDK_INT >= 33) {
+            statusCard.addView(action("Allow notifications") {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 701)
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        }
+        statusCard.addView(action("Test charging notification") {
+            val ok = ChargingAnimationDispatcher.postFallbackNotification(
+                this,
+                "Test notification — tap to open your selected charging animation"
+            )
+            Toast.makeText(
+                this,
+                if (ok) "Test charging notification sent." else "Allow Notifications permission first.",
+                Toast.LENGTH_LONG
+            ).show()
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         if (!ignoringBatteryOpt) {
             statusCard.addView(action("Open battery optimization settings") {
                 launchExternalActivity(
@@ -1214,7 +1387,7 @@ class MainActivity : ComponentActivity() {
             }
         })
         content.addView(chargingRow, margin())
-        content.addView(txt("Turn this on to enable the lock-screen and overlay charging animation. Android will ask for Display over other apps permission. After allowing it, return to VoltPulse; the switch will turn on automatically.", 10f, 0xFF94A3B8.toInt()))
+        content.addView(txt("Turn this on to enable the lock-screen and overlay charging animation. Android will ask for Display over other apps permission. After allowing it, return to VoltPulse; the switch turns on automatically (and also auto-enables on first plug-in if granted).", 10f, 0xFF94A3B8.toInt()))
     }
 
     private fun backgroundMonitoringToggle() {
@@ -1228,6 +1401,11 @@ class MainActivity : ComponentActivity() {
                 prefs.edit().putBoolean("background_monitoring", enabled).apply()
                 val service = Intent(this@MainActivity, BatteryMonitorService::class.java)
                 if (enabled) {
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 701)
+                    }
                     try {
                         startForegroundService(service)
                         Toast.makeText(this@MainActivity, "Background monitoring enabled", Toast.LENGTH_SHORT).show()

@@ -72,4 +72,9 @@ class PowerSessionMetricsTest {
         val result = PowerSessionMetrics.measure(ChargeSession(1_000_000L, 2_800_000L, 50, 56, "Discharging"), risingDuringDischarge)
         assertNull(result.ratePercentPerHour)
     }
+
+    @Test fun clampsNegativeSessionDurationToZero() {
+        val result = PowerSessionMetrics.measure(ChargeSession(5_000_000L, 4_000_000L, 60, 50, "Discharging"), emptyList())
+        assertEquals(0L, result.durationMs)
+    }
 }
