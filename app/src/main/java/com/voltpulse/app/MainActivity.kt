@@ -1268,6 +1268,13 @@ class MainActivity : ComponentActivity() {
                     Toast.makeText(this, "Could not launch overlay: ${e.message}", Toast.LENGTH_LONG).show()
                 }
             }
+        }, margin())
+        selectedCard.addView(action("Test lock-screen animation (5s delay)") {
+            val appCtx = applicationContext
+            Toast.makeText(this, "Lock your screen now — test fires in 5 seconds.", Toast.LENGTH_LONG).show()
+            Handler(Looper.getMainLooper()).postDelayed({
+                ChargingAnimationDispatcher.triggerLockScreenTest(appCtx)
+            }, 5_000L)
         })
         content.addView(selectedCard, margin())
 
@@ -1275,6 +1282,7 @@ class MainActivity : ComponentActivity() {
         val overlayGranted = Settings.canDrawOverlays(this)
         val notificationsGranted = Build.VERSION.SDK_INT < 33 ||
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        val fullScreenIntentGranted = ChargingAnimationDispatcher.canUseFullScreenIntent(this)
         val powerManager = getSystemService(POWER_SERVICE) as PowerManager
         val ignoringBatteryOpt = runCatching { powerManager.isIgnoringBatteryOptimizations(packageName) }.getOrDefault(false)
         val (lastEventTime, lastEventSummary) = ChargingAnimationPreferences.lastEventSummary(prefs)
@@ -1288,6 +1296,7 @@ class MainActivity : ComponentActivity() {
         statusCard.addView(txt("OVERLAY & RELIABILITY CHECK", 10f, 0xFF94A3B8.toInt(), true))
         statusCard.addView(txt(
             "Display over other apps: ${if (overlayGranted) "Granted" else "Not granted"}\n" +
+                "Full-screen lock-screen: ${if (fullScreenIntentGranted) "Granted" else "Not granted (required on Android 14+)"}\n" +
                 "Notifications: ${if (notificationsGranted) "Granted" else "Not granted"}\n" +
                 "Battery optimization: ${if (ignoringBatteryOpt) "Unrestricted" else "Optimized (OEM may delay charging overlay)"}\n" +
                 "Last charging event: $lastEventLine",
@@ -1297,6 +1306,14 @@ class MainActivity : ComponentActivity() {
             "On Itel/Transsion/Xiaomi/Oppo/Vivo phones, also enable Autostart & Background pop-up windows in Phone Master / App Info, otherwise the OS may block lock-screen launch silently.",
             10f, 0xFF94A3B8.toInt()
         ))
+        if (!fullScreenIntentGranted && Build.VERSION.SDK_INT >= 34) {
+            statusCard.addView(action("Allow full-screen lock-screen display") {
+                launchExternalActivity(
+                    Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName")),
+                    "Could not open full-screen notification settings."
+                )
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        }
         if (!notificationsGranted && Build.VERSION.SDK_INT >= 33) {
             statusCard.addView(action("Allow notifications") {
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 701)
@@ -1305,7 +1322,8 @@ class MainActivity : ComponentActivity() {
         statusCard.addView(action("Test charging notification") {
             val ok = ChargingAnimationDispatcher.postFallbackNotification(
                 this,
-                "Test notification — tap to open your selected charging animation"
+                "Test notification — tap to open your selected charging animation",
+                useFullScreenIntent = fullScreenIntentGranted
             )
             Toast.makeText(
                 this,

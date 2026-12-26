@@ -40,4 +40,11 @@ class ChargingAnimationStyleTest {
             ChargingAnimationDispatcher.detectPlugTransition(true, false)
         )
     }
+
+    @Test fun startsOverlayImmediatelyForShowAndPreviewActions() {
+        assertEquals(true, ChargingAnimationDispatcher.shouldStartOverlayImmediately(ChargingOverlayService.ACTION_SHOW))
+        assertEquals(true, ChargingAnimationDispatcher.shouldStartOverlayImmediately(ChargingOverlayService.ACTION_PREVIEW))
+        assertEquals(false, ChargingAnimationDispatcher.shouldStartOverlayImmediately(ChargingOverlayService.ACTION_STOP))
+        assertEquals(false, ChargingAnimationDispatcher.shouldStartOverlayImmediately(null))
+    }
 }
