@@ -22,6 +22,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.widget.*
@@ -91,7 +92,7 @@ class MainActivity : ComponentActivity() {
         }
         viewModel.updateSnapshot(BatterySnapshot.read(this))
     }
-    override fun onResume(){super.onResume();handler.removeCallbacks(ticker);handler.post(ticker)}
+    override fun onResume(){super.onResume();if(::prefs.isInitialized){if(prefs.getBoolean("charging_permission_pending",false)){val granted=Build.VERSION.SDK_INT<23||Settings.canDrawOverlays(this);prefs.edit().putBoolean("charging_permission_pending",false).putBoolean("charging_animation_enabled",granted).putBoolean("charging_overlay_enabled",granted).apply()};if(uiState.selectedTab=="Settings")render(BatterySnapshot.read(this))};handler.removeCallbacks(ticker);handler.post(ticker)}
     override fun onPause(){handler.removeCallbacks(ticker);super.onPause()}
     override fun onDestroy(){handler.removeCallbacks(ticker);store.close();super.onDestroy()}
 
@@ -585,10 +586,92 @@ class MainActivity : ComponentActivity() {
         threshold("Charge alert at","charge_target",80,50,100,"%")
         threshold("Low battery alert at","low_target",20,5,40,"%")
         threshold("Temperature alert at","heat_target",45,38,60,"°C")
+        chargingAnimationSettings()
         content.addView(txt("Background monitoring uses an ongoing notification and samples every 30 seconds. Android or the device manufacturer may still restrict background execution.",10f,0xFF94A3B8.toInt()))
         content.addView(title("About"));content.addView(metric("Version",BuildConfig.VERSION_NAME,"Native Kotlin • Android 8.0+"),margin())
         content.addView(metric("Privacy","Local storage only","No account or cloud upload"),margin())
     }
+
+    private fun chargingAnimationSettings() {
+        content.addView(title("Charging experience"))
+        content.addView(txt("Choose the look that appears in your charging display. Your selection is saved on this phone.", 12f, 0xFF94A3B8.toInt()))
+        val styles = ChargingAnimationStyle.values()
+        var selected = ChargingAnimationStyle.fromName(prefs.getString("charging_animation_style", null))
+
+        val selectedCard = card().apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xFF101D25.toInt())
+                cornerRadius = dp(24).toFloat()
+                setStroke(dp(1), 0xFF10B981.toInt())
+            }
+        }
+        selectedCard.addView(txt("LIVE PREVIEW", 10f, 0xFF34D399.toInt(), true))
+        val preview = ChargingAnimationView(this, selected).apply {
+            level = BatterySnapshot.read(this@MainActivity).level ?: 50
+        }
+        selectedCard.addView(preview, LinearLayout.LayoutParams(-1, dp(184)))
+        selectedCard.addView(txt(selected.title, 18f, 0xFFFFFFFF.toInt(), true))
+        selectedCard.addView(txt(selected.description, 11f, 0xFF94A3B8.toInt()))
+        selectedCard.addView(action("Open full-screen preview") {
+            startActivity(Intent(this, ChargingAnimationActivity::class.java).putExtra("preview_mode", true))
+        })
+        content.addView(selectedCard, margin())
+
+        content.addView(title("Animation styles"))
+        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        styles.toList().chunked(2).forEach { pair ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            pair.forEach { style ->
+                val tile = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(10), dp(10), dp(10), dp(10))
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = dp(18).toFloat()
+                        setColor(if (style == selected) 0xFF123329.toInt() else 0xFF141923.toInt())
+                        setStroke(dp(if (style == selected) 2 else 1), if (style == selected) 0xFF10B981.toInt() else 0xFF273244.toInt())
+                    }
+                    isClickable = true
+                    isFocusable = true
+                }
+                val thumb = ChargingAnimationView(this, style).apply {
+                    level = BatterySnapshot.read(this@MainActivity).level ?: 50
+                }
+                tile.addView(thumb, LinearLayout.LayoutParams(-1, dp(104)))
+                tile.addView(txt(style.title, 13f, 0xFFFFFFFF.toInt(), true))
+                tile.addView(txt(style.description, 10f, 0xFF94A3B8.toInt()))
+                tile.setOnClickListener {
+                    prefs.edit().putString("charging_animation_style", style.name).apply()
+                    renderState(uiState)
+                }
+                row.addView(tile, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    if (row.childCount == 0) rightMargin = dp(6) else leftMargin = dp(6)
+                    bottomMargin = dp(10)
+                })
+            }
+            if (pair.size == 1) row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+            rows.addView(row)
+        }
+        content.addView(rows)
+        content.addView(title("When charger is connected"))
+        val chargingRow = card().apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        chargingRow.addView(txt("Enable VoltPulse charging animation", 14f, 0xFFFFFFFF.toInt()), LinearLayout.LayoutParams(0, -2, 1f))
+        chargingRow.addView(Switch(this@MainActivity).apply {
+            isChecked = prefs.getBoolean("charging_animation_enabled", false)
+            setOnCheckedChangeListener { _, enabled ->
+                if (enabled && Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this@MainActivity)) {
+                    prefs.edit().putBoolean("charging_permission_pending", true).apply()
+                    isChecked = false
+                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                } else {
+                    prefs.edit().putBoolean("charging_animation_enabled", enabled)
+                        .putBoolean("charging_overlay_enabled", enabled).apply()
+                }
+            }
+        })
+        content.addView(chargingRow, margin())
+        content.addView(txt("Turn this on to enable the lock-screen charging animation. Android will ask for Display over other apps permission immediately. After allowing it, return to VoltPulse; the switch will turn on automatically.", 10f, 0xFF94A3B8.toInt()))
+    }
+
     private fun backgroundMonitoringToggle(){
         val row=card().apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
         row.addView(txt("Background monitoring",14f,0xFFFFFFFF.toInt()),LinearLayout.LayoutParams(0,-2,1f))
@@ -690,7 +773,29 @@ class MainActivity : ComponentActivity() {
     private fun title(s:String)=txt(s,18f,0xFFFFFFFF.toInt(),true).apply{setPadding(dp(2),dp(12),dp(2),dp(12))}
     private fun card()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(14),dp(14),dp(14),dp(14));background=android.graphics.drawable.GradientDrawable().apply{setColor(0xFF141923.toInt());cornerRadius=dp(20).toFloat();setStroke(dp(1),0xFF273244.toInt())}}
     private fun txt(s:String,size:Float,color:Int,bold:Boolean=false)=TextView(this).apply{text=s;textSize=size;setTextColor(color);if(bold)typeface=android.graphics.Typeface.DEFAULT_BOLD;setPadding(0,dp(3),0,dp(3))}
-    private fun action(s:String,run:()->Unit)=Button(this).apply{text=s;setOnClickListener{run()}}
+    private fun action(s:String,run:()->Unit)=Button(this).apply{
+        text=s
+        isAllCaps=false
+        textSize=14f
+        typeface=android.graphics.Typeface.DEFAULT_BOLD
+        setTextColor(0xFFF8FAFC.toInt())
+        minHeight=dp(54)
+        minimumHeight=dp(54)
+        setPadding(dp(18),dp(12),dp(18),dp(12))
+        val secondary=s.contains("cancel",ignoreCase=true)
+        background=android.graphics.drawable.GradientDrawable().apply{
+            cornerRadius=dp(16).toFloat()
+            if(secondary){
+                setColor(0xFF1B2431.toInt())
+                setStroke(dp(1),0xFF334155.toInt())
+            }else{
+                setColor(0xFF0D9F75.toInt())
+                setStroke(dp(1),0xFF34D399.toInt())
+            }
+        }
+        elevation=dp(2).toFloat()
+        setOnClickListener{run()}
+    }
     private fun margin()=LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)}
     private fun dp(v:Int)=(v*resources.displayMetrics.density).toInt()
 }
