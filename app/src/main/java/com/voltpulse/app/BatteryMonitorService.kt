@@ -42,6 +42,8 @@ class BatteryMonitorService : Service() {
                         workerHandler.post { recordSample(force = false) }
                     }
                 }
+                Intent.ACTION_SCREEN_OFF -> ChargingAnimationDispatcher.onScreenOff()
+                Intent.ACTION_SCREEN_ON -> ChargingAnimationDispatcher.onScreenOn(context, trigger = "monitor-screen-on")
             }
         }
     }
@@ -130,6 +132,8 @@ class BatteryMonitorService : Service() {
             addAction(Intent.ACTION_POWER_CONNECTED)
             addAction(Intent.ACTION_POWER_DISCONNECTED)
             addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
         }
         registerReceiver(powerReceiver, filter)
         powerReceiverRegistered = true

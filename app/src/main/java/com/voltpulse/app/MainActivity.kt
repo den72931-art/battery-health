@@ -1401,6 +1401,11 @@ class MainActivity : ComponentActivity() {
                         .putBoolean(ChargingAnimationPreferences.KEY_ENABLED, enabled)
                         .putBoolean(ChargingAnimationPreferences.KEY_OVERLAY_ENABLED, enabled)
                         .apply()
+                    if (!enabled) {
+                        stopService(Intent(this@MainActivity, ChargingOverlayService::class.java))
+                        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
+                            .cancel(ChargingAnimationReceiver.NOTIFICATION_ID)
+                    }
                 }
             }
         })
