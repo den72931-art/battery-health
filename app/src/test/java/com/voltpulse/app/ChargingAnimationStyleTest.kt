@@ -47,4 +47,12 @@ class ChargingAnimationStyleTest {
         assertEquals(false, ChargingAnimationDispatcher.shouldStartOverlayImmediately(ChargingOverlayService.ACTION_STOP))
         assertEquals(false, ChargingAnimationDispatcher.shouldStartOverlayImmediately(null))
     }
+
+    @Test fun reappearsOnScreenWakeOnlyWhenChargingLockedEnabledAndNotDismissed() {
+        assertEquals(true, ChargingAnimationDispatcher.shouldShowOnScreenWake(isCharging = true, isLocked = true, enabled = true, dismissedForWake = false))
+        assertEquals(false, ChargingAnimationDispatcher.shouldShowOnScreenWake(isCharging = true, isLocked = true, enabled = true, dismissedForWake = true))
+        assertEquals(false, ChargingAnimationDispatcher.shouldShowOnScreenWake(isCharging = true, isLocked = false, enabled = true, dismissedForWake = false))
+        assertEquals(false, ChargingAnimationDispatcher.shouldShowOnScreenWake(isCharging = false, isLocked = true, enabled = true, dismissedForWake = false))
+        assertEquals(false, ChargingAnimationDispatcher.shouldShowOnScreenWake(isCharging = true, isLocked = true, enabled = false, dismissedForWake = false))
+    }
 }
