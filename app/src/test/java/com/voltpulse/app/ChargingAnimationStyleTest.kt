@@ -55,4 +55,21 @@ class ChargingAnimationStyleTest {
         assertEquals(false, ChargingAnimationDispatcher.shouldShowOnScreenWake(isCharging = false, isLocked = true, enabled = true, dismissedForWake = false))
         assertEquals(false, ChargingAnimationDispatcher.shouldShowOnScreenWake(isCharging = true, isLocked = true, enabled = false, dismissedForWake = false))
     }
+
+    @Test fun expiresDismissedForWakeAfterTtlOrWhenUnset() {
+        val ttl = ChargingAnimationDispatcher.DISMISS_TTL_MS
+        assertEquals(true, ChargingAnimationDispatcher.isDismissedForWakeExpired(nowMs = 10_000L, dismissedAtMs = 0L, ttlMs = ttl))
+        assertEquals(false, ChargingAnimationDispatcher.isDismissedForWakeExpired(nowMs = 100_000L, dismissedAtMs = 50_000L, ttlMs = ttl))
+        assertEquals(false, ChargingAnimationDispatcher.isDismissedForWakeExpired(nowMs = 50_000L + ttl - 1L, dismissedAtMs = 50_000L, ttlMs = ttl))
+        assertEquals(true, ChargingAnimationDispatcher.isDismissedForWakeExpired(nowMs = 50_000L + ttl, dismissedAtMs = 50_000L, ttlMs = ttl))
+    }
+
+    @Test fun keepsServiceInStandbyOnlyWhenEnabledAndPluggedOrOptedIn() {
+        assertEquals(false, ChargingAnimationDispatcher.shouldStayInStandby(enabled = false, isPlugged = true, keepWatcherAlive = true))
+        assertEquals(false, ChargingAnimationDispatcher.shouldStayInStandby(enabled = false, isPlugged = false, keepWatcherAlive = false))
+        assertEquals(true, ChargingAnimationDispatcher.shouldStayInStandby(enabled = true, isPlugged = true, keepWatcherAlive = false))
+        assertEquals(true, ChargingAnimationDispatcher.shouldStayInStandby(enabled = true, isPlugged = false, keepWatcherAlive = true))
+        assertEquals(true, ChargingAnimationDispatcher.shouldStayInStandby(enabled = true, isPlugged = true, keepWatcherAlive = true))
+        assertEquals(false, ChargingAnimationDispatcher.shouldStayInStandby(enabled = true, isPlugged = false, keepWatcherAlive = false))
+    }
 }

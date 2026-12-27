@@ -189,6 +189,7 @@ class MainActivity : ComponentActivity() {
                     .putBoolean(ChargingAnimationPreferences.KEY_OVERLAY_ENABLED, granted)
                     .apply()
             }
+            ChargingAnimationDispatcher.ensureWatchersRunning(this, trigger = "app-resume")
             if (uiState.selectedTab == "Settings") {
                 val current = BatterySnapshot.read(this)
                 viewModel.updateSnapshot(current)
@@ -1291,6 +1292,25 @@ class MainActivity : ComponentActivity() {
         } else {
             "No charging event recorded yet"
         }
+        val (heartbeatTime, heartbeatSource) = ChargingAnimationPreferences.lastHeartbeat(prefs)
+        val heartbeatLine = if (heartbeatTime > 0L) {
+            val ageSec = ((System.currentTimeMillis() - heartbeatTime) / 1000L).coerceAtLeast(0L)
+            val src = heartbeatSource?.takeIf(String::isNotBlank) ?: "service"
+            when {
+                ageSec < 120L -> "Active (${ageSec}s ago via $src)"
+                ageSec < 600L -> "Recent (${ageSec / 60L}m ago via $src)"
+                else -> "Stale (${ageSec / 60L}m ago via $src — OS may have paused/killed service)"
+            }
+        } else {
+            "No heartbeat yet (enable Background monitoring or Keep watcher alive)"
+        }
+        val hibernationLine = if (Build.VERSION.SDK_INT >= 30) {
+            val exempt = runCatching { packageManager.isAutoRevokeWhitelisted }.getOrDefault(false)
+            if (exempt) "Disabled (protected from unused-app hibernation)"
+            else "Enabled — turn OFF 'Pause app activity if unused' in App Info!"
+        } else {
+            "Not applicable (Android < 11)"
+        }
 
         val statusCard = card()
         statusCard.addView(txt("OVERLAY & RELIABILITY CHECK", 10f, 0xFF94A3B8.toInt(), true))
@@ -1299,11 +1319,13 @@ class MainActivity : ComponentActivity() {
                 "Full-screen lock-screen: ${if (fullScreenIntentGranted) "Granted" else "Not granted (required on Android 14+)"}\n" +
                 "Notifications: ${if (notificationsGranted) "Granted" else "Not granted"}\n" +
                 "Battery optimization: ${if (ignoringBatteryOpt) "Unrestricted" else "Optimized (OEM may delay charging overlay)"}\n" +
+                "App hibernation: $hibernationLine\n" +
+                "Background heartbeat: $heartbeatLine\n" +
                 "Last charging event: $lastEventLine",
             11f, 0xFFE2E8F0.toInt()
         ))
         statusCard.addView(txt(
-            "On Itel/Transsion/Xiaomi/Oppo/Vivo phones, also enable Autostart & Background pop-up windows in Phone Master / App Info, otherwise the OS may block lock-screen launch silently.",
+            "On Itel/Transsion/Xiaomi/Oppo/Vivo phones, also enable Autostart, lock VoltPulse in Recents, and turn OFF 'Pause app activity if unused' / Phone Master sleep lists so the OS cannot hibernate it.",
             10f, 0xFF94A3B8.toInt()
         ))
         if (!fullScreenIntentGranted && Build.VERSION.SDK_INT >= 34) {
@@ -1339,6 +1361,12 @@ class MainActivity : ComponentActivity() {
                 )
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         }
+        statusCard.addView(action("Open App Info (Autostart & hibernation)") {
+            launchExternalActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")),
+                "Could not open App Info settings."
+            )
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         content.addView(statusCard, margin())
 
         content.addView(title("Animation styles"))
@@ -1401,7 +1429,9 @@ class MainActivity : ComponentActivity() {
                         .putBoolean(ChargingAnimationPreferences.KEY_ENABLED, enabled)
                         .putBoolean(ChargingAnimationPreferences.KEY_OVERLAY_ENABLED, enabled)
                         .apply()
-                    if (!enabled) {
+                    if (enabled) {
+                        ChargingAnimationDispatcher.ensureWatchersRunning(this@MainActivity, trigger = "animation-toggle")
+                    } else {
                         stopService(Intent(this@MainActivity, ChargingOverlayService::class.java))
                         (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
                             .cancel(ChargingAnimationReceiver.NOTIFICATION_ID)
@@ -1411,6 +1441,25 @@ class MainActivity : ComponentActivity() {
         })
         content.addView(chargingRow, margin())
         content.addView(txt("Turn this on to enable the lock-screen and overlay charging animation. Android will ask for Display over other apps permission. After allowing it, return to VoltPulse; the switch turns on automatically (and also auto-enables on first plug-in if granted).", 10f, 0xFF94A3B8.toInt()))
+
+        val keepAliveRow = card().apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        keepAliveRow.addView(txt("Keep charging watcher alive", 14f, 0xFFFFFFFF.toInt()), LinearLayout.LayoutParams(0, -2, 1f))
+        keepAliveRow.addView(Switch(this@MainActivity).apply {
+            isChecked = ChargingAnimationPreferences.isKeepWatcherAlive(prefs)
+            setOnCheckedChangeListener { _, enabled ->
+                prefs.edit().putBoolean(ChargingAnimationPreferences.KEY_KEEP_WATCHER_ALIVE, enabled).apply()
+                val bgOn = prefs.getBoolean("background_monitoring", false)
+                if (enabled) {
+                    if (ChargingAnimationPreferences.isEnabled(prefs) && !bgOn) {
+                        ChargingAnimationDispatcher.ensureWatchersRunning(this@MainActivity, trigger = "keep-alive-toggle")
+                    }
+                } else if (!bgOn && !ChargingAnimationDispatcher.isCurrentlyPlugged(this@MainActivity)) {
+                    stopService(Intent(this@MainActivity, ChargingOverlayService::class.java))
+                }
+            }
+        })
+        content.addView(keepAliveRow, margin())
+        content.addView(txt("Keeps a lightweight standby watcher active when Background monitoring is OFF so OEM battery managers do not hibernate VoltPulse or drop charger plug-in broadcasts. Uses only one notification (skipped automatically when Background monitoring is ON).", 10f, 0xFF94A3B8.toInt()))
     }
 
     private fun backgroundMonitoringToggle() {
@@ -1441,6 +1490,7 @@ class MainActivity : ComponentActivity() {
                     }
                 } else {
                     stopService(service)
+                    ChargingAnimationDispatcher.ensureWatchersRunning(this@MainActivity, trigger = "monitor-off")
                     Toast.makeText(this@MainActivity, "Background monitoring stopped", Toast.LENGTH_SHORT).show()
                 }
             }
