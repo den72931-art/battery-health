@@ -42,7 +42,7 @@ class BatteryMonitorService : Service() {
                         workerHandler.post { recordSample(force = false) }
                     }
                 }
-                Intent.ACTION_SCREEN_OFF -> ChargingAnimationDispatcher.onScreenOff()
+                Intent.ACTION_SCREEN_OFF -> ChargingAnimationDispatcher.onScreenOff(context)
                 Intent.ACTION_SCREEN_ON -> ChargingAnimationDispatcher.onScreenOn(context, trigger = "monitor-screen-on")
             }
         }
@@ -62,6 +62,7 @@ class BatteryMonitorService : Service() {
 
     private fun recordSample(force: Boolean) {
         if (!prefs.getBoolean("background_monitoring", false)) return
+        ChargingAnimationPreferences.recordHeartbeat(this, "monitor")
         val snapshot = BatterySnapshot.read(this@BatteryMonitorService)
         val now = System.currentTimeMillis()
         val stateChanged = snapshot.level != lastRecordedLevel ||
@@ -98,6 +99,7 @@ class BatteryMonitorService : Service() {
         createChannels()
         startForeground(NOTIFICATION_ID, buildNotification("Monitoring battery in background"))
         registerPowerReceiver()
+        ChargingAnimationPreferences.recordHeartbeat(this, "monitor-start")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -107,9 +109,26 @@ class BatteryMonitorService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (intent == null) {
+            ChargingAnimationPreferences.recordEvent(this, "Monitor restarted by Android after process kill")
+        }
+        ChargingAnimationPreferences.recordHeartbeat(this, "monitor")
         workerHandler.removeCallbacks(sampler)
         workerHandler.post(sampler)
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        if (::prefs.isInitialized && prefs.getBoolean("background_monitoring", false)) {
+            ChargingAnimationDispatcher.scheduleServiceRestart(
+                this,
+                BatteryMonitorService::class.java,
+                action = null,
+                requestCode = 901
+            )
+            ChargingAnimationPreferences.recordEvent(this, "Task swiped away — scheduled monitor restart")
+        }
     }
 
     override fun onDestroy() {
@@ -135,7 +154,11 @@ class BatteryMonitorService : Service() {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
         }
-        registerReceiver(powerReceiver, filter)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(powerReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(powerReceiver, filter)
+        }
         powerReceiverRegistered = true
     }
 
